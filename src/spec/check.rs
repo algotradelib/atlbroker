@@ -291,7 +291,11 @@ fn variants(spec: &Spec, call: &Call) -> Vec<Variant> {
             continue;
         }
         for &side in SIDES {
-            for order_type in order_types(spec, call, env, side) {
+            let types = order_types(spec, call, env, side);
+            if types.is_empty() {
+                out.push(one(Some(side), None));
+            }
+            for order_type in types {
                 out.push(one(Some(side), Some(order_type)));
             }
         }
@@ -643,6 +647,11 @@ mod tests {
         );
         assert_eq!(
             codes(&sample_with("price = \"{price?}\"", "price = \"0\"")),
+            [Code::MissingBinding]
+        );
+        let other_only = sample_with("LMT = \"limit\", MKT = \"market\"", "SL = \"stop limit\"");
+        assert_eq!(
+            codes(&other_only.replace("qty = \"{quantity}\"", "qty = \"1\"")),
             [Code::MissingBinding]
         );
         let market_only = sample_with("LMT = \"limit\", ", "");

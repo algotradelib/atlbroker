@@ -25,8 +25,8 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | --- | --- |
 | `doc` | the operation's name in the broker's document |
 | `host` | a name from `[hosts]`; `rest` by default |
-| `method` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`; required but with `incomplete` |
-| `path` | from `/`, with `{field}` for a request field sent in the path; required but with `incomplete` |
+| `method` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`; required unless the section is `incomplete` |
+| `path` | from `/`, with `{field}` for a request field sent in the path; required unless the section is `incomplete` |
 | `headers` | headers for this call, beside `[headers]`, each a template |
 | `request` | the request's fields, each a template |
 | `body` | where `request` goes: `query`, `json` or `form`; `query` for GET and DELETE and `json` otherwise by default |
