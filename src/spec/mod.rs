@@ -434,7 +434,16 @@ impl Reader<'_> {
                 None => return bad(self, format!("a reference ends with a part, not `{rest}`")),
                 Some(0) => return bad(self, "two parts need a separator between them".into()),
                 Some(end) => {
-                    separators.push(rest[..end].to_string());
+                    let separator = &rest[..end];
+                    if separator.chars().count() != 1 || separator.chars().any(char::is_control) {
+                        return bad(
+                            self,
+                            format!(
+                                "a reference's separator is one character, not a control character: not {separator:?}"
+                            ),
+                        );
+                    }
+                    separators.push(separator.to_string());
                     rest = &rest[end..];
                 }
             }
@@ -678,6 +687,9 @@ pub(crate) mod tests {
             ("{branch}", false),
             ("x{order_id}", false),
             ("{order_id}:", false),
+            ("{branch}aa{symbol}:{order_id}", false),
+            ("{branch}\\u0000{symbol}:{order_id}", false),
+            ("{branch}\\t{symbol}:{order_id}", false),
         ] {
             let mut spec = sample_with(
                 "reference = \"{branch}:{symbol}:{order_id}\"",

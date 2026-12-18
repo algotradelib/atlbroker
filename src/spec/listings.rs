@@ -138,6 +138,19 @@ impl Reader<'_> {
                 );
             }
             if let (Some(more), Some(last)) = (&p.more, &p.last)
+                && more.path != last.path
+            {
+                self.error(
+                    Code::BadValue,
+                    format!(
+                        "`last` reads the field `more` reads, `{}`, not `{}`",
+                        more.path, last.path
+                    ),
+                    last.span,
+                    "here",
+                );
+            }
+            if let (Some(more), Some(last)) = (&p.more, &p.last)
                 && more.path == last.path
                 && let Some(both) = more.values.iter().find(|v| last.values.contains(v))
             {
@@ -263,6 +276,15 @@ mod tests {
             "last = { \"headers.cont-yn\" = [\"N\", \"Y\"] }",
         );
         assert_eq!(codes(&text), [Code::OverlappingOutcomes]);
+    }
+
+    #[test]
+    fn more_and_last_read_one_field() {
+        let text = sample_with(
+            "last = { \"data.more\" = [\"N\"] }",
+            "last = { \"data.terminal\" = [\"N\"] }",
+        );
+        assert_eq!(codes(&text), [Code::BadValue]);
     }
 
     #[test]

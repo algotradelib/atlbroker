@@ -33,7 +33,7 @@ A value outside its choices, such as a method or a country.
 
 ### `bad-value`
 
-A value of the right type in the wrong form, such as a time, a URL, a name, a body on a GET, or a brace in a condition.
+A value of the right type in the wrong form, such as a time, a URL, a name, a body on a GET, a brace in a condition, a reference's separator of more than one character, or `last` on another field than `more`.
 
 ### `unknown-name`
 
