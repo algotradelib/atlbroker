@@ -15,6 +15,10 @@ pub struct Mapped {
     pub word: Word,
     pub format: Option<Format>,
     pub form: Option<Form>,
+    /// `unsigned`, before any other form: the sign is dropped.
+    pub unsigned: bool,
+    /// `required` (true) or `optional` (false), last.
+    pub presence: Option<bool>,
     pub span: Span,
 }
 
@@ -22,7 +26,6 @@ pub struct Mapped {
 /// field is that text), `KRW-{}` (added) or `from A{}` (stripped).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Form {
-    Unsigned,
     UnlessZero,
     UnlessField(String),
     Add(String),
@@ -239,13 +242,41 @@ impl Reader<'_> {
                         let Some(text) = self.str_of(node, &format!("`{path}.{}`", e.key)) else {
                             continue;
                         };
-                        if let Some((word, format, form)) = self.word(text, node.span, op) {
+                        let mut parts: Vec<&str> = text.split(' ').collect();
+                        let presence = match parts.last() {
+                            Some(&"required") if parts.len() > 1 => Some(true),
+                            Some(&"optional") if parts.len() > 1 => Some(false),
+                            _ => None,
+                        };
+                        if presence.is_some() {
+                            parts.pop();
+                        }
+                        let unsigned = parts.len() > 1 && parts[1] == "unsigned" && NUMBERS.contains(&parts[0]);
+                        if unsigned {
+                            parts.remove(1);
+                        }
+                        if let Some((word, format, form)) = self.word(&parts.join(" "), node.span, op) {
+                            let allowed = match presence {
+                                Some(true) => ["symbol", "expires_in", "expires_at"].contains(&word),
+                                Some(false) => word == "open",
+                                None => true,
+                            };
+                            if !allowed {
+                                self.error(
+                                    Code::BadValue,
+                                    "`required` is for symbol, expires_in and expires_at, and `optional` for open",
+                                    node.span,
+                                    "here",
+                                );
+                            }
                             out.push(Mapped {
                                 path: field.clone(),
                                 key: e.key.clone(),
                                 word,
                                 format,
                                 form,
+                                unsigned,
+                                presence,
                                 span: node.span,
                             });
                         }
@@ -314,7 +345,6 @@ impl Reader<'_> {
         let dated = DATED.contains(&word);
         let numeric = NUMBERS.contains(&word);
         let form = match format.filter(|_| !dated) {
-            Some("unsigned") if numeric => Some(Form::Unsigned),
             Some("unless 0") if numeric => Some(Form::UnlessZero),
             Some(f)
                 if numeric

@@ -72,7 +72,6 @@ enum class Format {
   RFC3339,
   EPOCH_S,
   EPOCH_MS,
-  UNSIGNED,
   UNLESS_ZERO,
   /** @brief Absent where the row's field, before `=` in the pattern, is the text after it. */
   UNLESS_FIELD,
@@ -238,6 +237,11 @@ struct Word {
   std::string table_;
   Format format_{Format::NONE};
   std::string pattern_;
+  bool unsigned_{false};
+  /** @brief `optional`: a word the engine needs may be absent. */
+  bool optional_{false};
+  /** @brief `required`: a word the engine may go without must be there. */
+  bool required_{false};
 };
 
 /** @brief A reply field or header and its values. */
@@ -1292,8 +1296,8 @@ public:
         }
         bar.timestamp_ = *at;
         const auto* open = find_word(call, "open");
-        const bool may_lack =
-          open != nullptr && (open->format_ == Format::UNLESS_FIELD || open->format_ == Format::UNLESS_ZERO);
+        const bool may_lack = open != nullptr &&
+          (open->optional_ || open->format_ == Format::UNLESS_FIELD || open->format_ == Format::UNLESS_ZERO);
         bar.open_ = may_lack ? number(call, &row, "open") : required(call, &row, "open");
         bar.high_ = required(call, &row, "high");
         bar.low_ = required(call, &row, "low");
@@ -2049,16 +2053,23 @@ private:
       if (!got || got->empty()) {
         throw failed_token("its reply has no token");
       }
+      // An absolute expiry, where the reply has one, is read before a duration.
       std::optional<std::chrono::system_clock::time_point> expires;
-      if (const auto in = number(call, reply.root(), "expires_in")) {
+      const auto* at_word = find_word(call, "expires_at");
+      const auto at = at_word == nullptr ? std::nullopt : text(call, reply.root(), "expires_at");
+      if (at) {
+        expires = moment(parse_time(*at, at_word->format_, at_word->pattern_), false);
+      } else if (const auto in = number(call, reply.root(), "expires_in")) {
         auto seconds = in->coefficient();
         for (auto scale = in->scale(); scale > 0; --scale) {
           seconds /= 10;
         }
         expires = now_() + std::chrono::seconds(seconds);
-      } else if (const auto* word = find_word(call, "expires_at")) {
-        if (const auto at = text(call, reply.root(), "expires_at")) {
-          expires = moment(parse_time(*at, word->format_, word->pattern_), false);
+      }
+      for (const char* word : {"expires_at", "expires_in"}) {
+        const auto* one = find_word(call, word);
+        if (!expires && one != nullptr && one->required_) {
+          throw failed_token("its reply has no expiry");
         }
       }
       token_ = std::move(got);
@@ -2179,6 +2190,9 @@ private:
     const auto* word = find_word(call, "symbol");
     const auto* value = word == nullptr ? nullptr : field(call, root, *word);
     if (value == nullptr || !value->is_string()) {
+      if (word != nullptr && word->required_) {
+        throw std::runtime_error("a row has no symbol");
+      }
       return;
     }
     if (const auto said = text(call, root, "symbol"); said && *said != symbol) {
@@ -2270,7 +2284,7 @@ private:
     std::optional<atl::Decimal64> sum;
     for (const auto& one : call.response_) {
       const auto* value = one.word_ == word ? field(call, root, one) : nullptr;
-      auto got = value == nullptr ? std::nullopt : number_of(*value, one.format_ == Format::UNSIGNED);
+      auto got = value == nullptr ? std::nullopt : number_of(*value, one.unsigned_);
       if (got && one.format_ == Format::UNLESS_ZERO && got->coefficient() == 0) {
         got.reset();
       }

@@ -781,6 +781,12 @@ TEST_CASE("a token is renewed five minutes before it expires", "[before dispatch
     REQUIRE(client->place(buy()));
   }
   CHECK(script->tokens_ == 2);
+  script->add(401, "{}");
+  script->add(200, placed);
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+  REQUIRE(client->place(buy()));
+  CHECK(script->tokens_ == 3);
+  CHECK(script->sent_.size() == 5);
 }
 
 TEST_CASE("an index step reads a row whose words strip unsign and skip a zero", "[forms]") {
@@ -1308,4 +1314,55 @@ TEST_CASE("a host with a budget paces its requests", "[forms]") {
     REQUIRE(client->quote(us("AAPL")));
   }
   CHECK(std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(90));
+}
+
+TEST_CASE("a token's absolute expiry is read first and an expiry may be required", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = connect<Edge>(script);
+  const auto now = std::chrono::duration_cast<std::chrono::seconds>(script->now_.time_since_epoch()).count();
+  script->token_ =
+    reply(200, R"({"access_token":"T","expires_in":3600,"expires_at":)" + std::to_string(now + 120) + "}");
+  script->add(200, placed);
+  script->add(200, placed);
+  REQUIRE(client->place(buy()));
+  REQUIRE(client->place(buy()));
+  CHECK(script->tokens_ == 2);
+  script->now_ += std::chrono::hours(1);
+  script->token_ = reply(200, R"({"access_token":"T"})");
+  const auto refused = client->place(buy());
+  REQUIRE(!refused);
+  CHECK(outcome(refused) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(refused.error().category_ == atl::ErrorCategory::AUTHENTICATION);
+}
+
+TEST_CASE("number forms stack and a word may be optional or required", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  script->add(200, R"({"data":[{"code":"XAAPL","last":"-0"}]})");
+  script->add(200, R"({"data":[{"code":"XAAPL","last":"-101.5"}]})");
+  const auto zero = client->quote(us("AAPL"));
+  CHECK(!zero);
+  const auto quote = client->quote(us("AAPL"));
+  REQUIRE(quote);
+  CHECK(quote.value().last_price_ == atl::Decimal64::parse("101.5"));
+  const auto at =
+    std::chrono::duration_cast<std::chrono::milliseconds>((script->now_ - std::chrono::minutes(10)).time_since_epoch())
+      .count();
+  const auto bar = [&](const char* symbol, const char* open) {
+    return std::string(R"({"t":)") + std::to_string(at) + R"(,"s":)" + symbol + open +
+      R"("h":"2","l":"1","c":"2","v":"5"})";
+  };
+  script->add(200, R"({"rows":[)" + bar(R"("AAPL")", R"(,"o":"-1.5",)") + "]}");
+  script->add(200, R"({"rows":[)" + bar(R"("AAPL")", ",") + "]}");
+  script->add(200, R"({"rows":[)" + bar("null", R"(,"o":"1",)") + "]}");
+  const auto signed_open = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1));
+  REQUIRE(signed_open);
+  REQUIRE(signed_open.value().bars_.size() == 1);
+  CHECK(signed_open.value().bars_[0].open_ == atl::Decimal64::parse("1.5"));
+  const auto no_open = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1));
+  REQUIRE(no_open);
+  CHECK(!no_open.value().bars_[0].open_);
+  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
 }

@@ -204,6 +204,16 @@ fn generated_headers() {
     );
     strict = edit(
         &strict,
+        "o = \"open unless m=Y\"",
+        "o = \"open unsigned optional\", s = \"symbol required\"",
+    );
+    strict = edit(
+        &strict,
+        "last = \"price unsigned\"",
+        "last = \"price unsigned unless 0\"",
+    );
+    strict = edit(
+        &strict,
         "retry_after = \"headers.Retry-After\"",
         "retry_at = \"headers.X-RateLimit-Reset\"",
     );
@@ -231,6 +241,11 @@ fn generated_headers() {
         &edge,
         "account = \"{login.account_number}\", from = ",
         "account = \"{login.account_number}\", cursor = \"\", from = ",
+    );
+    edge = edit(
+        &edge,
+        "expires_in = \"expires_in\" }",
+        "expires_in = \"expires_in\", expires_at = \"expires_at epoch s required\" }",
     );
     generate(&out, "edge", &edge, &[]);
     let omitted = edit(&sample, "name = \"sample\"", "name = \"omitted\"");

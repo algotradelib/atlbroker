@@ -191,18 +191,20 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         let path: Vec<&str> = m.path.split('.').skip(rows.len()).collect();
         let (format, pattern) = match &m.form {
             None => format(m.format.as_ref()),
-            Some(Form::Unsigned) => ("UNSIGNED", String::new()),
             Some(Form::UnlessZero) => ("UNLESS_ZERO", String::new()),
             Some(Form::UnlessField(c)) => ("UNLESS_FIELD", c.clone()),
             Some(Form::Add(p)) => ("ADD", p.clone()),
             Some(Form::Strip(p)) => ("STRIP", p.clone()),
         };
         o.line(&format!(
-            "{at}.response_.push_back({{{}, {}, {}, engine::Format::{format}, {}}});",
+            "{at}.response_.push_back({{{}, {}, {}, engine::Format::{format}, {}, {}, {}, {}}});",
             lit(m.word),
             lit(&path.join(".")),
             lit(&m.key),
-            lit(&pattern)
+            lit(&pattern),
+            m.unsigned,
+            m.presence == Some(false),
+            m.presence == Some(true)
         ));
     }
     if let Some((name, _)) = &c.paging

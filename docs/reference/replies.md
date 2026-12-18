@@ -69,14 +69,16 @@ A word that is a date or a time is followed by its [format](calls.md#formats).
 A word whose path goes through a value that is not an object, such as a list where the spec reads an object, fails the read; see [Paths](#paths) for lists.
 A field may be read as a list of words, and a number word read from several fields is their sum: `free = ["sellable", "quantity"], locked = "quantity"`.
 A number word may be followed by `unsigned`, which drops its sign, `unless 0`, which reads a zero as absent, or `unless FIELD=TEXT`, absent where the row's field is that text, as `open unless mod_yn=Y`.
-A bar's `open` is required, unless its word has one of the `unless` forms.
+`unsigned` may come before an `unless` form: `price unsigned unless 0`.
+A bar's `open` is required, unless its word has one of the `unless` forms or ends in `optional`: `open unsigned optional`.
+`required` at the end of `symbol` fails a row without a symbol as a JSON string; at the end of `expires_in` or `expires_at`, a token reply without either fails.
 `symbol` may be followed by a form: `KRW-{}` adds text around the reply's, and `from A{}` takes it away where it is there and drops everything from a `_`.
 A `symbol` read by quote, bars or instrument as a JSON string is the asked symbol, or the read fails.
 A number is read exactly as written, with its exponent if it has one, and never through binary floating point.
 
 | Section | Words (required in bold) |
 | --- | --- |
-| `[token]` | **token**, expires_in, expires_at |
+| `[token]` | **token**, expires_in, expires_at (read first where the reply has both) |
 | `[quote]` | symbol, **price**, volume, date, time |
 | `[bars]` | symbol, **date** or **time**, **open**, **high**, **low**, **close**, **volume**, traded_value |
 | `[holdings]` | **symbol**, name, **quantity**, sellable, average_price, last_price, market_value, profit_loss |
