@@ -33,6 +33,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `response` | what the reply's fields mean ([Replies](replies.md)) |
 | `ok` | the replies that are a success, in place of `[response]`'s; for cancel, `body = "empty"` takes a reply with no body and `body = "any"` any reply |
 | `refused` | place and cancel: the replies that prove a refusal |
+| `unknown` | place and cancel: replies whose outcome is unknown, before any refusal ([Refusals](replies.md#refusals)) |
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
 | `no_match` | quote, instrument and buying power: what a [row pick](replies.md#paths) with no row reads as: `fail`, `not_listed` (instrument, reached and refused as `instrument_not_listed`) or `zero` (buying power, zero in the asked currency); required with a pick |

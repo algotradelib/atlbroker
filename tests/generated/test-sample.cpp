@@ -375,7 +375,8 @@ TEST_CASE("a listed status-only refusal is a refusal", "[order replies]") {
   script->add(403, "");
   const auto result = client->place(buy());
   CHECK(outcome(result) == SendOutcome::REJECTED);
-  CHECK(result.error().category_ == atl::ErrorCategory::INVALID_ARGUMENT);
+  CHECK(result.error().category_ == atl::ErrorCategory::HTTP);
+  CHECK(result.error().http_status_ == 403);
 }
 
 TEST_CASE("a well-formed unlisted 4xx order reply is unknown", "[unlisted errors]") {
@@ -1164,4 +1165,74 @@ TEST_CASE("a jwt carries the access key a fresh nonce and the fields hash and a 
   script->add(204, "accepted");
   REQUIRE(client->place(buy()));
   CHECK(client->cancel("1"));
+}
+
+TEST_CASE("a refusal states its category and an opposing order and a code or a bad body leaves it", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(401, "<html>");
+  script->add(409, R"({"code":"X"})");
+  script->add(400, R"({"code":"U1"})");
+  script->add(400, R"({"code":"E1","qty":0})");
+  script->add(400, R"({"code":"E1"})");
+  const auto login = client->place(buy());
+  const auto opposite = client->place(buy());
+  const auto unknown_code = client->place(buy());
+  const auto acknowledged = client->place(buy());
+  const auto declined = client->place(buy());
+  REQUIRE(!login);
+  CHECK(login.error().category_ == atl::ErrorCategory::HTTP);
+  CHECK(login.error().http_status_ == 401);
+  REQUIRE(!opposite);
+  CHECK(opposite.error().opposing_order_pending_);
+  CHECK(outcome(unknown_code) == SendOutcome::INDETERMINATE);
+  CHECK(outcome(acknowledged) == SendOutcome::INDETERMINATE);
+  REQUIRE(!declined);
+  CHECK(declined.error().category_ == atl::ErrorCategory::INVALID_ARGUMENT);
+  CHECK(outcome(declined) == SendOutcome::REJECTED);
+
+  script->add(401, R"({"code":"L"})");
+  const auto named = client->place(buy());
+  REQUIRE(!named);
+  CHECK(named.error().category_ == atl::ErrorCategory::AUTHENTICATION);
+}
+
+TEST_CASE("a refusal may hold in one environment or by a field's kind and throttling reads before login", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(400, R"({"code":"E9"})");
+  script->add(404, R"({"msg":"gone"})");
+  script->add(404, R"({"msg":"","data":[]})");
+  script->add(403, R"({"code":"SLOW"})");
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+  CHECK(outcome(client->place(buy())) == SendOutcome::REJECTED);
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+  const auto slow = client->quote(us("AAPL"));
+  REQUIRE(!slow);
+  CHECK(slow.error().category_ == atl::ErrorCategory::RATE_LIMIT);
+
+  auto demo_script = std::make_shared<Script>();
+  forms::Config settings;
+  settings.env_ = "demo";
+  settings.login_.key_ = "K";
+  auto demo = connect<Forms>(demo_script, settings);
+  demo_script->add(400, R"({"code":"E9"})");
+  CHECK(outcome(demo->place(buy())) == SendOutcome::REJECTED);
+}
+
+TEST_CASE("a code is cut from the message text", "[forms]") {
+  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+    EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519"), &EVP_PKEY_free
+  );
+  std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new(BIO_s_mem()), &BIO_free);
+  REQUIRE(PEM_write_bio_PrivateKey(bio.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr) == 1);
+  char* data = nullptr;
+  const auto size = BIO_get_mem_data(bio.get(), &data);
+  auto script = std::make_shared<Script>();
+  auto client = signed_client<EdSign>(script, std::string(data, static_cast<std::size_t>(size)));
+  script->add(400, R"x({"msg":"[2000](E1:no funds)"})x");
+  const auto declined = client->place(buy());
+  REQUIRE(!declined);
+  CHECK(declined.error().broker_code_ == "E1");
+  CHECK(outcome(declined) == SendOutcome::REJECTED);
 }

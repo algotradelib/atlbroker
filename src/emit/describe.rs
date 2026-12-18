@@ -54,7 +54,11 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
         o.line(&format!("s.ok_ = {};", pred(spec, ok)));
     }
     if let Some((path, _)) = &e.code {
+        let (path, pattern) = path.split_once(' ').unwrap_or((path, ""));
         o.line(&format!("s.code_ = {};", lit(path)));
+        if !pattern.is_empty() {
+            o.line(&format!("s.code_pattern_ = {};", lit(pattern)));
+        }
     }
     if let Some((path, _)) = &e.message {
         o.line(&format!("s.message_ = {};", lit(path)));
@@ -278,14 +282,23 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         let acks: Vec<String> = r
             .acknowledgement
             .iter()
-            .map(|a| format!("{{{}, {}}}", lit(&a.path), a.zero))
+            .map(|a| format!("{{{}, {}, {}}}", lit(&a.path), a.zero, a.present))
             .collect();
+        let category = match r.category.as_deref() {
+            Some("authentication") => "AUTHENTICATION",
+            Some(_) => "RATE_LIMIT",
+            None => "INVALID_ARGUMENT",
+        };
         o.line(&format!(
-            "{at}.refused_.push_back({{{}, {}, {{{}}}}});",
+            "{at}.refused_.push_back({{{}, {}, {{{}}}, atl::ErrorCategory::{category}, {}}});",
             lit(&r.name),
             pred(spec, &r.pred),
-            acks.join(", ")
+            acks.join(", "),
+            r.opposing
         ));
+    }
+    for p in &c.unknown {
+        o.line(&format!("{at}.unknown_.push_back({});", pred(spec, p)));
     }
 }
 
@@ -436,7 +449,11 @@ fn cond(spec: &Spec, c: &Cond, row: bool) -> String {
     let path = match c.key.as_str() {
         other if row => other.to_string(),
         "status" | "body" => String::new(),
-        "code" => e.code.as_ref().map_or("code".to_string(), |(p, _)| p.clone()),
+        "code" => e
+            .code
+            .as_ref()
+            .map_or("code", |(p, _)| p.split(' ').next().unwrap_or(p))
+            .to_string(),
         "message" => e.message.as_ref().map_or("message".to_string(), |(p, _)| p.clone()),
         other => other.to_string(),
     };
@@ -448,6 +465,7 @@ fn cond(spec: &Spec, c: &Cond, row: bool) -> String {
             match l {
                 Lit::Status(low, high) => format!("engine::status({env}, {low}, {high})"),
                 Lit::Text(text) => format!("engine::equals({env}, {})", lit(text)),
+                Lit::Is(kind) => format!("engine::is({})", lit(kind)),
             }
         })
         .collect();

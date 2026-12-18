@@ -10,6 +10,8 @@ use crate::toml::{Entry, Kind, Node};
 pub enum Lit {
     Status(u16, u16),
     Text(String),
+    /// `{ is = "text" }`: a non-empty JSON string; `absent` or `object` the same.
+    Is(String),
 }
 
 /// `key = value`: `status`, `code` or `message` (the fields `[response]` names), or a field's path.
@@ -34,6 +36,8 @@ pub struct Ack {
     pub path: String,
     pub span: Span,
     pub zero: bool,
+    /// `"present"`: any value vetoes, a zero or `""` included.
+    pub present: bool,
 }
 
 /// A reply that proves the broker declined the order.
@@ -43,6 +47,10 @@ pub struct Refusal {
     pub span: Span,
     pub pred: Pred,
     pub acknowledgement: Vec<Ack>,
+    /// `as = "authentication"` or `"rate limit"`; an invalid argument otherwise.
+    pub category: Option<String>,
+    /// `opposing = true`: an order of the other side waits.
+    pub opposing: bool,
 }
 
 /// How every reply reads.
@@ -83,7 +91,7 @@ impl Reader<'_> {
         out
     }
 
-    fn preds(&mut self, node: &Node, what: &str) -> Vec<Pred> {
+    pub(super) fn preds(&mut self, node: &Node, what: &str) -> Vec<Pred> {
         match &node.kind {
             Kind::Array(items) => items.iter().filter_map(|i| self.pred(i, what)).collect(),
             _ => self.pred(node, what).into_iter().collect(),
@@ -123,6 +131,27 @@ impl Reader<'_> {
         let status = e.key == "status";
         let mut lits = vec![];
         match &e.value.kind {
+            Kind::Table(forms) if forms.iter().any(|f| f.key == "is") => {
+                for f in forms {
+                    let kinds: Vec<&Node> = match &f.value.kind {
+                        Kind::Array(items) => items.iter().collect(),
+                        _ => vec![&f.value],
+                    };
+                    for k in kinds {
+                        match &k.kind {
+                            Kind::Str(s) if f.key == "is" && ["text", "absent", "object"].contains(&s.as_str()) => {
+                                lits.push((None, Lit::Is(s.clone())))
+                            }
+                            _ => self.error(
+                                Code::BadValue,
+                                "`is` is text, absent or object, a list of them, and alone in its table",
+                                k.span,
+                                "here",
+                            ),
+                        }
+                    }
+                }
+            }
             Kind::Table(by_env) => {
                 for env in by_env {
                     let Some(name) = ENVIRONMENTS.iter().find(|n| **n == env.key) else {
@@ -242,9 +271,24 @@ impl Reader<'_> {
             };
             let mut conds = vec![];
             let mut acknowledgement = vec![];
+            let mut category = None;
+            let mut opposing = false;
             for i in items {
                 if i.key == "acknowledgement" {
                     acknowledgement = self.acks(&i.value, &format!("{what}.acknowledgement"));
+                } else if i.key == "as" {
+                    match self.str_of(&i.value, &format!("{what}.as")) {
+                        Some(c) if c == "authentication" || c == "rate limit" => category = Some(c.to_string()),
+                        Some(c) => self.error(
+                            Code::UnknownValue,
+                            format!("a refusal is `as` authentication or rate limit, not `{c}`"),
+                            i.value.span,
+                            "here",
+                        ),
+                        None => {}
+                    }
+                } else if i.key == "opposing" {
+                    opposing = matches!(i.value.kind, Kind::Bool(true));
                 } else if let Some(c) = self.cond(i, &what) {
                     conds.push(c);
                 }
@@ -257,6 +301,8 @@ impl Reader<'_> {
                     span: e.value.span,
                 },
                 acknowledgement,
+                category,
+                opposing,
             });
         }
         out
@@ -279,13 +325,15 @@ impl Reader<'_> {
                 _ => vec![&e.value],
             };
             let mut zero = false;
+            let mut present = false;
             for f in forms {
                 match &f.kind {
                     Kind::Str(s) if s.is_empty() => {}
+                    Kind::Str(s) if s == "present" => present = true,
                     Kind::Int(0) => zero = true,
                     _ => self.error(
                         Code::UnknownValue,
-                        "an acknowledgement's empty form is \"\" (absent or empty) or 0 (also all zeros)",
+                        "an acknowledgement's empty form is \"\" (absent or empty) or 0 (also all zeros); \"present\" makes any value one",
                         f.span,
                         "here",
                     ),
@@ -295,6 +343,7 @@ impl Reader<'_> {
                 path: e.key.clone(),
                 span: e.key_span,
                 zero,
+                present,
             });
         }
         out
@@ -318,7 +367,7 @@ fn statuses(p: &Pred, env: &str, default: (u16, u16)) -> Vec<(u16, u16)> {
         .flat_map(|c| lits_in(c, env))
         .filter_map(|l| match l {
             Lit::Status(a, b) => Some((*a, *b)),
-            Lit::Text(_) => None,
+            _ => None,
         })
         .collect();
     if stated.is_empty() { vec![default] } else { stated }

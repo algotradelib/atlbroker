@@ -16,7 +16,7 @@ rate_limited = { status = 429 }
 | Key | Value |
 | --- | --- |
 | `ok` | the replies that are a success, as [conditions](#conditions); required |
-| `code` | the field that holds an error's code |
+| `code` | the field that holds an error's code; a pattern after a space cuts the code from its text, `"return_msg ({}:"` reading `E1` in `[2000](E1:text)` |
 | `message` | the field that holds an error's text |
 | `unauthorized` | the replies that say the token or the login is refused, conditions or a list of them |
 | `rate_limited` | the replies that say to wait, conditions or a list of them |
@@ -24,7 +24,8 @@ rate_limited = { status = 429 }
 A field is named by its path from the reply's root, dotted: `error.code`.
 A success is a 2xx reply whatever `ok` says; `ok` says which 2xx replies.
 An order call's success also needs a reply that reads as JSON: any other 2xx leaves the outcome unknown.
-`unauthorized` is read on reads only: after an order is sent, a refused token is no refusal of the order.
+`unauthorized` is read on reads only: after an order is sent, a refused token is no refusal of the order, though the token is asked for again on the next call.
+A reply both lists is `rate_limited`.
 
 ## Paths
 
@@ -48,6 +49,7 @@ ok = { status = "2xx", return_code = 0 }
 | a field's path | a string, an integer or a boolean, or a list of them |
 
 A value may differ by environment, as a table by `real` and `demo`.
+`{ is = "text" }` holds for a non-empty JSON string, and `absent` and `object` for those; a list holds any of them.
 A value is compared as text, so `0` and `"0"` are the same.
 There is no wildcard: a value such as `"*"` would also stand for a reply that lacks the field, so a condition lists the values the document gives.
 A value is the reply's text as written, never a template, so it holds no brace.
@@ -120,7 +122,11 @@ A refusal may be a status alone where the broker refuses before any route, such 
 
 `acknowledgement` names the fields that carry an acknowledgement, and the forms in which they are empty: `""` is absent or the empty text, and `0` is also a number zero or a text of zeros.
 The fields of every refusal of a call count for each of them: a reply with any of them outside its empty forms is no refusal of that call.
-A status-only refusal is the exception when the reply cannot be read.
+A status-only refusal is the exception when the reply cannot be read, and is then an HTTP error with its status.
+`"present"` makes any value of the field, a zero or `""` too, an acknowledgement.
+
+A refusal is an invalid argument, or `as = "authentication"` or `as = "rate limit"`; `opposing = true` says an order of the other side waits.
+`unknown`, a key of place and cancel, lists replies whose outcome is unknown even where a refusal matches them, as `unknown = { code = ["-1007"] }`.
 
 No reply may be both a success and a refusal: a refusal states a status or a field value that `ok` cannot have, in each environment.
 A success's statuses are the 2xx ones `ok` lists, and a condition with no value for an environment keeps nothing apart there.

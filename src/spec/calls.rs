@@ -113,6 +113,8 @@ pub struct Call {
     pub skip: Option<Pred>,
     /// `signed = false`: a public call, never signed.
     pub unsigned: bool,
+    /// Place and cancel: replies whose outcome is unknown, never a refusal.
+    pub unknown: Vec<Pred>,
 }
 
 /// A case's interval, environment and `today`, a bound in today's market day or none.
@@ -174,6 +176,9 @@ impl Reader<'_> {
         if op.is_some_and(Op::is_listing) {
             known.push("incomplete");
         }
+        if op.is_some_and(Op::is_order) {
+            known.push("unknown");
+        }
         if op == Some(Op::Holdings) {
             known.push("sellable");
         }
@@ -221,6 +226,7 @@ impl Reader<'_> {
             newest_first: false,
             skip: None,
             unsigned: false,
+            unknown: vec![],
         };
         for case in &cases {
             let mut merged: Vec<Entry> = rest
@@ -422,6 +428,7 @@ impl Reader<'_> {
                     }
                 }
                 "refused" if sided => call.refused = self.refusals(&e.value, &format!("{}.refused", entry.key)),
+                "unknown" => call.unknown = self.preds(&e.value, &what),
                 "refused" => {
                     let message = if op.is_some_and(Op::is_listing) {
                         format!(

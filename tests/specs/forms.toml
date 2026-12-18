@@ -22,6 +22,8 @@ X-Key = "{login.key}"
 ok = { status = "2xx" }
 code = "code"
 message = "msg"
+unauthorized = { status = 403 }
+rate_limited = { status = 403, code = ["SLOW"] }
 
 [orders]
 reference = "{order_id}"
@@ -83,6 +85,14 @@ method = "POST"
 path = "/orders"
 request = { code = "{symbol}", side = "{side}", ord = "{order_type}", tif = { limit = "{time_in_force}" }, qty = "{quantity}", price = "{price?}", venue = "{venue?}", confirm = "{confirm_high_value?}" }
 response = { id = "order_id" }
+unknown = { code = ["U1"] }
+
+[place.refused]
+declined = { status = 400, code = ["E1"], acknowledgement = { qty = "present" } }
+demo_only = { status = 400, code = { demo = ["E9"] } }
+login = { status = 401, as = "authentication" }
+opposite = { status = 409, opposing = true }
+gone = { status = 404, msg = { is = "text" }, data = { is = ["absent", "object"] } }
 
 [cancel]
 method = "DELETE"

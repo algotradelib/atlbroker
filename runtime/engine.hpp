@@ -185,14 +185,20 @@ struct Lit {
   int low_{0};
   int high_{0};
   std::string text_;
+  /** @brief `text`, a non-empty JSON string, `absent` or `object`: the field's kind, not its text. */
+  std::string is_;
 };
 
 inline Lit status(std::string env, int low, int high) {
-  return Lit{std::move(env), low, high, {}};
+  return Lit{std::move(env), low, high, {}, {}};
 }
 
 inline Lit equals(std::string env, std::string text) {
-  return Lit{std::move(env), 0, 0, std::move(text)};
+  return Lit{std::move(env), 0, 0, std::move(text), {}};
+}
+
+inline Lit is(std::string kind) {
+  return Lit{{}, 0, 0, {}, std::move(kind)};
 }
 
 /** @brief The status, or a field and the values it may have. */
@@ -209,6 +215,8 @@ using Pred = std::vector<Cond>;
 struct Ack {
   std::string path_;
   bool zero_{false};
+  /** @brief Any value acknowledges, a zero or `""` included. */
+  bool present_{false};
 };
 
 /** @brief A reply that proves an order was declined. */
@@ -216,6 +224,9 @@ struct Refusal {
   std::string name_;
   Pred pred_;
   std::vector<Ack> acknowledgement_;
+  atl::ErrorCategory category_{atl::ErrorCategory::INVALID_ARGUMENT};
+  /** @brief An order of the other side waits. */
+  bool opposing_{false};
 };
 
 /** @brief A reply field read as a word. */
@@ -277,6 +288,8 @@ struct Call {
   std::optional<Paging> paging_;
   std::optional<Pred> ok_;
   std::vector<Refusal> refused_;
+  /** @brief Replies whose outcome is unknown, never a refusal. */
+  std::vector<Pred> unknown_;
   std::string incomplete_;
   /** @brief Holdings: `sellable` covers the whole holding. */
   bool whole_holding_{false};
@@ -337,6 +350,8 @@ struct Spec {
   std::vector<Field> headers_;
   Pred ok_;
   std::string code_;
+  /** @brief The code inside the field's text, between the text before `{}` and the text after. */
+  std::string code_pattern_;
   std::string message_;
   std::vector<Pred> unauthorized_;
   std::vector<Pred> rate_limited_;
@@ -1811,11 +1826,22 @@ private:
       if (!cond.status_ && cond.path_.empty()) {
         // A condition with no path is on the body: `empty` where it has no bytes, `any` always.
         written = reply.http_.body().empty() ? "empty" : "";
+      } else if (!cond.status_ && cond.path_ == spec_->code_) {
+        written = code_of(reply);
       } else if (!cond.status_) {
         written = reply.text(cond.path_);
       }
       for (const auto& lit : cond.lits_) {
         if (!lit.env_.empty() && lit.env_ != env_) {
+          continue;
+        }
+        if (!lit.is_.empty()) {
+          const json::value* value = nullptr;
+          const auto found = find(reply.root(), cond.path_, value);
+          any = any || (lit.is_ == "absent" && found == Found::ABSENT) ||
+            (found == Found::VALUE &&
+              ((lit.is_ == "object" && value->is_object()) ||
+                (lit.is_ == "text" && value->is_string() && !fraction(*value) && !value->as_string().empty())));
           continue;
         }
         const bool body = !cond.status_ && cond.path_.empty() && lit.text_ == "any";
@@ -1827,6 +1853,23 @@ private:
       }
     }
     return true;
+  }
+
+  /** The reply's code, cut from its field by `code_pattern_`. */
+  std::optional<std::string> code_of(const Reply& reply) const {
+    auto written = reply.text(spec_->code_);
+    const auto brace = spec_->code_pattern_.find("{}");
+    if (!written || brace == std::string::npos) {
+      return written;
+    }
+    const auto before = spec_->code_pattern_.substr(0, brace);
+    const auto after = spec_->code_pattern_.substr(brace + 2);
+    const auto from = written->find(before);
+    const auto to = from == std::string::npos ? from : written->find(after, from + before.size());
+    if (to == std::string::npos) {
+      return std::nullopt;
+    }
+    return written->substr(from + before.size(), to - from - before.size());
   }
 
   bool success(const Call& call, const Reply& reply) const {
@@ -1843,7 +1886,7 @@ private:
   atl::BrokerError failed(const Call& call, const Reply& reply, bool order) {
     atl::BrokerError error = unknown(call.name_ + " answered " + std::to_string(reply.status()), reply.status());
     if (!spec_->code_.empty()) {
-      error.broker_code_ = reply.text(spec_->code_).value_or("");
+      error.broker_code_ = code_of(reply).value_or("");
     }
     if (!spec_->message_.empty()) {
       if (auto said = reply.text(spec_->message_)) {
@@ -1858,10 +1901,10 @@ private:
       error.message_ += "; the outcome is unknown";
       return error;
     }
-    if (unauthorized) {
-      error.category_ = atl::ErrorCategory::AUTHENTICATION;
-    } else if (matches_any(spec_->rate_limited_, reply)) {
+    if (matches_any(spec_->rate_limited_, reply)) {
       error.category_ = atl::ErrorCategory::RATE_LIMIT;
+    } else if (unauthorized) {
+      error.category_ = atl::ErrorCategory::AUTHENTICATION;
     } else if (reply.status() < 200 || reply.status() > 299) {
       error.category_ = atl::ErrorCategory::HTTP;
     }
@@ -1965,6 +2008,9 @@ private:
     if (success(call, reply) && (reply.root() != nullptr || body)) {
       return http;
     }
+    if (matches_any(call.unknown_, reply)) {
+      throw Failure{failed(call, reply, true)};
+    }
     std::vector<Ack> acknowledgements;
     for (const auto& refusal : call.refused_) {
       acknowledgements.insert(acknowledgements.end(), refusal.acknowledgement_.begin(), refusal.acknowledgement_.end());
@@ -1978,7 +2024,9 @@ private:
       }
       if ((status_only && reply.root() == nullptr) || unacknowledged(acknowledgements, reply)) {
         atl::BrokerError error = failed(call, reply, true);
-        error.category_ = atl::ErrorCategory::INVALID_ARGUMENT;
+        // A reply that cannot be read refuses by its status alone.
+        error.category_ = reply.root() == nullptr ? atl::ErrorCategory::HTTP : refusal.category_;
+        error.opposing_order_pending_ = refusal.opposing_;
         error.message_ = call.name_ + " refused (" + refusal.name_ + ")";
         if (!spec_->message_.empty()) {
           if (auto said = reply.text(spec_->message_)) {
@@ -1999,7 +2047,7 @@ private:
       if (found == Found::ABSENT) {
         continue;
       }
-      if (found != Found::VALUE) {
+      if (found != Found::VALUE || ack.present_) {
         return false;
       }
       if (value->is_string() && !fraction(*value)) {
