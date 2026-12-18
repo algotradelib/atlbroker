@@ -1423,7 +1423,9 @@ TEST_CASE("listing rows are skipped or kept unique and may be absent and a day d
   REQUIRE(history.value().orders_.size() == 2);
   CHECK(history.value().orders_[1].quantity_ == atl::Decimal64::parse("4"));
   CHECK(!history.value().orders_[0].ordered_date_assumed_);
-  CHECK(history.value().orders_[0].ordered_at_ == std::chrono::system_clock::time_point(std::chrono::seconds(1772461800)));
+  CHECK(
+    history.value().orders_[0].ordered_at_ == std::chrono::system_clock::time_point(std::chrono::seconds(1772461800))
+  );
   const auto none = client->order_history(day, day);
   REQUIRE(none);
   CHECK(none.value().orders_.empty());
@@ -1432,4 +1434,31 @@ TEST_CASE("listing rows are skipped or kept unique and may be absent and a day d
   REQUIRE(!wide);
   CHECK(outcome(wide) == SendOutcome::REFUSED_LOCALLY);
   CHECK(script->sent_.size() == sent);
+}
+
+TEST_CASE("a listed order's status comes from the first rule that holds", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  const auto row = [](const char* id, const char* extra) {
+    return std::string(R"({"id":")") + id +
+      R"(","code":"AAPL","lbl":"BUY","ord":"00","tif":"G","qty":"5","st":"done")" + extra + "}";
+  };
+  script->add(
+    200,
+    R"({"rows":[)" + row("1", R"(,"cx":"X")") + "," + row("2", R"(,"cx":"C","done":"5","left":"0")") + "," +
+      row("3", R"(,"cx":"N","done":"5","left":"0")") + "," + row("4", R"(,"done":"2","left":"3")") + "," +
+      row("5", "") + "]}"
+  );
+  const auto day = atl::Date{2026, 3, 2};
+  const auto history = client->order_history(day, day);
+  REQUIRE(history);
+  REQUIRE(history.value().orders_.size() == 5);
+  using Status = atl::OrderStatus;
+  CHECK(history.value().orders_[0].status_ == Status::CANCEL_REJECTED);
+  CHECK(history.value().orders_[1].status_ == Status::CANCELED);
+  CHECK(history.value().orders_[2].status_ == Status::FILLED);
+  CHECK(history.value().orders_[3].status_ == Status::PARTIAL_FILLED);
+  CHECK(history.value().orders_[4].status_ == Status::PENDING);
 }

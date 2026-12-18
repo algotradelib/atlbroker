@@ -83,6 +83,18 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
                 environment(spec, case.env, case.span, &mut err);
             }
         }
+        for rule in &call.status {
+            if let Some(read) = &rule.read
+                && !call.response.iter().any(|m| &m.key == read && m.word == "status")
+            {
+                err(
+                    Code::UnknownName,
+                    format!("a status rule reads `{read}`, which `response` does not read as status"),
+                    rule.when.span,
+                    "here",
+                );
+            }
+        }
         for (_, field, _, span) in &call.echo {
             if !call.request.iter().any(|f| &f.name == field) {
                 err(

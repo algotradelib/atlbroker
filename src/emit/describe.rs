@@ -287,6 +287,21 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     if c.rows_optional {
         o.line(&format!("{at}.rows_optional_ = true;"));
     }
+    for rule in &c.status {
+        let conds: Vec<String> = rule.when.conds.iter().map(|c| cond(spec, c, true)).collect();
+        let compare: Vec<String> = rule
+            .compare
+            .iter()
+            .map(|(a, op, b)| format!("{{{}, '{op}', {}}}", lit(a), lit(b)))
+            .collect();
+        o.line(&format!(
+            "{at}.status_.push_back({{engine::Pred{{{}}}, {{{}}}, {}, {}}});",
+            conds.join(", "),
+            compare.join(", "),
+            lit(rule.is.as_deref().unwrap_or("")),
+            lit(rule.read.as_deref().unwrap_or(""))
+        ));
+    }
     if let Some(days) = c.max_days {
         o.line(&format!("{at}.max_days_ = {days};"));
     }

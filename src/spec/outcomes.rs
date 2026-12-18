@@ -145,7 +145,7 @@ impl Reader<'_> {
         })
     }
 
-    fn cond(&mut self, e: &Entry, what: &str) -> Option<Cond> {
+    pub(super) fn cond(&mut self, e: &Entry, what: &str) -> Option<Cond> {
         if e.key == "body" && !(what.starts_with("`cancel") && what.ends_with(".ok`")) {
             self.error(
                 Code::BadValue,

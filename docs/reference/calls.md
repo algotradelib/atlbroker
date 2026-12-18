@@ -48,6 +48,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `keep` | the same calls: the only rows read, by their fields, as `{ asset_class = "us_equity" }` |
 | `unique` | the same calls: a word no two rows may share, as `"symbol"`; a repeat fails the read |
 | `rows` | the same calls: `"optional"`, a reply without its rows is an empty page |
+| `status` | the two listings: rules for a listed order's status, the first that holds giving it, as `[{ cncl_yn = "Y", is = "canceled" }, { compare = "filled > 0", is = "partially filled" }, { read = "acpt_tp" }]`; a rule's row conditions and its `compare`, of number words or 0 with `=`, `<` or `>`, must all hold; `is` is the status, and `read` the word a field's table gives it, a code the table lacks going on to the next rule; no rule holding is unknown |
 | `max_days` | order history: the most dates one request covers; a longer range is refused before sending, and with one date a time alone is dated by it |
 | `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished |
 

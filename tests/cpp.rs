@@ -235,8 +235,9 @@ fn generated_headers() {
     strict = edit(
         &strict,
         "qty = \"quantity\", at = \"ordered_at epoch ms\" }\n",
-        "qty = \"quantity or filled\", done = \"filled\", hm = \"time HHmmss\" }\nkeep = { st = \"done\" }\nrows = \"optional\"\nmax_days = 1\n",
+        "qty = \"quantity or filled\", done = \"filled\", left = \"remaining\", cx = \"status\", hm = \"time HHmmss\" }\nkeep = { st = \"done\" }\nrows = \"optional\"\nmax_days = 1\nstatus = [{ cx = \"X\", is = \"cancel rejected\" }, { read = \"cx\" }, { compare = \"filled > 0, remaining = 0\", is = \"filled\" }, { compare = \"filled > 0\", is = \"partially filled\" }, { is = \"open\" }]\n",
     );
+    strict = edit(&strict, "[values]\n", "[values]\ncx = { C = \"canceled\" }\n");
     generate(&out, "strict", &strict, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),

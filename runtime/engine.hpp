@@ -330,6 +330,19 @@ struct Call {
   bool rows_optional_{false};
   /** @brief Order history: the most dates one request covers; 0 for no limit. */
   int max_days_{0};
+  /** @brief A listed order's status from the first rule that holds: a status, or a field's word. */
+  struct StatusRule {
+    Pred when_;
+    struct Compare {
+      std::string left_;
+      char op_{'='};
+      std::string right_;
+    };
+    std::vector<Compare> compare_;
+    std::string is_;
+    std::string read_;
+  };
+  std::vector<StatusRule> status_;
   /** @brief A public call, never signed. */
   bool unsigned_{false};
 };
@@ -1201,6 +1214,12 @@ inline atl::OrderStatus status_of(std::string_view word) {
   }
   if (word == "replaced") {
     return atl::OrderStatus::REPLACED;
+  }
+  if (word == "cancel rejected") {
+    return atl::OrderStatus::CANCEL_REJECTED;
+  }
+  if (word == "replace rejected") {
+    return atl::OrderStatus::REPLACE_REJECTED;
   }
   return atl::OrderStatus::UNKNOWN;
 }
@@ -2498,6 +2517,47 @@ private:
     return written;
   }
 
+  /** A listed order's status from the first of its call's rules that holds; unknown when none does. */
+  atl::OrderStatus ruled(const Call& call, const json::value& row) const {
+    const auto amount = [&](const std::string& word) {
+      return word == "0" ? std::optional<atl::Decimal64>(atl::Decimal64()) : number(call, &row, word);
+    };
+    for (const auto& rule : call.status_) {
+      const bool compared = std::all_of(rule.compare_.begin(), rule.compare_.end(), [&](const auto& one) {
+        const auto left = amount(one.left_);
+        const auto right = amount(one.right_);
+        if (!left || !right) {
+          return false;
+        }
+        const auto difference = atl::decimal_subtract(*left, *right);
+        const auto sign = difference ? difference->coefficient() : 0;
+        return difference && (one.op_ == '=' ? sign == 0 : one.op_ == '<' ? sign < 0 : sign > 0);
+      });
+      if (!compared || !row_holds(rule.when_, row)) {
+        continue;
+      }
+      if (rule.read_.empty()) {
+        return status_of(rule.is_);
+      }
+      for (const auto& one : call.response_) {
+        const auto* value = one.word_ == "status" && one.table_ == rule.read_ ? field(call, &row, one) : nullptr;
+        const auto written = value == nullptr ? std::nullopt : text_of(*value);
+        const auto* codes = table(one.table_);
+        if (!written || codes == nullptr) {
+          continue;
+        }
+        for (const auto* list : {&codes->codes_, &codes->read_}) {
+          for (const auto& [code, said] : *list) {
+            if (codes->contains_ ? written->find(code) != std::string::npos : code == *written) {
+              return status_of(said);
+            }
+          }
+        }
+      }
+    }
+    return atl::OrderStatus::UNKNOWN;
+  }
+
   atl::Result<std::vector<atl::OrderSnapshot>> orders(const Call& given, const Values& values) {
     const auto& call = chosen(given, values);
     return attempt<std::vector<atl::OrderSnapshot>>([&] {
@@ -2523,7 +2583,7 @@ private:
         order.type_ = type_of(word(call, row, "order_type").value_or(""));
         order.time_in_force_ = lasting_of(word(call, row, "time_in_force").value_or(""));
         order.session_ = atl::OrderSession::UNKNOWN;
-        order.status_ = status_of(word(call, row, "status").value_or(""));
+        order.status_ = call.status_.empty() ? status_of(word(call, row, "status").value_or("")) : ruled(call, row);
         const auto* quantity = find_word(call, "quantity");
         const auto stated = number(call, &row, "quantity");
         order.quantity_ = stated || quantity == nullptr || quantity->format_ != Format::OR_FILLED ?

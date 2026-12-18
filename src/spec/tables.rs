@@ -35,7 +35,7 @@ pub enum Form {
 }
 
 /// The words read as numbers.
-const NUMBERS: &[Word] = &[
+pub const NUMBERS: &[Word] = &[
     "price",
     "volume",
     "open",
@@ -54,6 +54,7 @@ const NUMBERS: &[Word] = &[
     "cash",
     "filled",
     "remaining",
+    "rejected",
     "expires_in",
 ];
 
@@ -115,6 +116,7 @@ pub fn words(op: Option<Op>) -> &'static [Word] {
         "price",
         "filled",
         "remaining",
+        "rejected",
         "average_price",
         "ordered_at",
         "date",
@@ -202,6 +204,8 @@ pub fn kind_words(kind: &str) -> &'static [&'static str] {
             "expired",
             "cancel pending",
             "replace pending",
+            "cancel rejected",
+            "replace rejected",
             "replaced",
         ],
         _ => &[],

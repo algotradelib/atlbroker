@@ -119,6 +119,8 @@ pub struct Call {
     pub rows_optional: bool,
     /// Order history: the most dates one request covers.
     pub max_days: Option<i64>,
+    /// The two listings: a status from the first rule that holds.
+    pub status: Vec<StatusRule>,
     /// `signed = false`: a public call, never signed.
     pub unsigned: bool,
     /// Place and cancel: replies whose outcome is unknown, never a refusal.
@@ -206,6 +208,9 @@ impl Reader<'_> {
         if op == Some(Op::OrderHistory) {
             known.push("max_days");
         }
+        if op.is_some_and(Op::is_listing) {
+            known.push("status");
+        }
         if op == Some(Op::Bars) {
             known.extend(["stamp", "in_progress", "adjusted", "order"]);
         }
@@ -250,6 +255,7 @@ impl Reader<'_> {
             unique: None,
             rows_optional: false,
             max_days: None,
+            status: vec![],
             unsigned: false,
             unknown: vec![],
             echo: vec![],
@@ -473,6 +479,7 @@ impl Reader<'_> {
                         call.keep = rule;
                     }
                 }
+                "status" => call.status = self.status_rules(&e.value, &what),
                 "unique" => call.unique = self.str_of(&e.value, &what).map(str::to_string),
                 "rows" => match self.str_of(&e.value, &what) {
                     Some("optional") => call.rows_optional = true,
@@ -793,5 +800,89 @@ mod tests {
             "{}",
             d[0].message
         );
+    }
+}
+
+/// A listed order's status rule: row conditions and comparisons that must hold, then a status or a field to read.
+#[derive(Clone, Debug)]
+pub struct StatusRule {
+    pub when: Pred,
+    /// `filled > 0`: a number word, `=`, `<` or `>`, and a number word or 0.
+    pub compare: Vec<(String, char, String)>,
+    pub is: Option<String>,
+    /// A field mapped as `status`, whose table gives the word; a code it lacks goes on to the next rule.
+    pub read: Option<String>,
+}
+
+impl Reader<'_> {
+    fn status_rules(&mut self, node: &Node, what: &str) -> Vec<StatusRule> {
+        let Kind::Array(items) = &node.kind else {
+            self.error(Code::WrongType, format!("{what} is a list of rules"), node.span, "here");
+            return vec![];
+        };
+        let mut out = vec![];
+        for item in items {
+            let Some(entries) = self.any_table(item, what) else {
+                continue;
+            };
+            let mut rule = StatusRule {
+                when: Pred {
+                    conds: vec![],
+                    span: item.span,
+                    wait: None,
+                },
+                compare: vec![],
+                is: None,
+                read: None,
+            };
+            for e in entries {
+                match e.key.as_str() {
+                    "is" => match self.str_of(&e.value, what) {
+                        Some(w) if super::tables::kind_words("status").contains(&w) => rule.is = Some(w.to_string()),
+                        Some(w) => self.error(
+                            Code::UnknownWord,
+                            format!("`{w}` is not a status"),
+                            e.value.span,
+                            "here",
+                        ),
+                        None => {}
+                    },
+                    "read" => rule.read = self.str_of(&e.value, what).map(str::to_string),
+                    "compare" => {
+                        for part in self.str_of(&e.value, what).unwrap_or_default().split(',') {
+                            let words: Vec<&str> = part.split_whitespace().collect();
+                            let number = |w: &str| w == "0" || super::tables::NUMBERS.contains(&w);
+                            match words[..] {
+                                [a, op @ ("=" | "<" | ">"), b] if number(a) && number(b) => {
+                                    rule.compare
+                                        .push((a.to_string(), op.chars().next().unwrap_or('='), b.to_string()))
+                                }
+                                _ => self.error(
+                                    Code::BadValue,
+                                    format!("`{}` is not a comparison such as `filled > 0`", part.trim()),
+                                    e.value.span,
+                                    "here",
+                                ),
+                            }
+                        }
+                    }
+                    _ => {
+                        if let Some(c) = self.cond(e, what) {
+                            rule.when.conds.push(c);
+                        }
+                    }
+                }
+            }
+            if rule.is.is_some() == rule.read.is_some() {
+                self.error(
+                    Code::MissingKey,
+                    "a status rule has `is` or `read`, one of them",
+                    item.span,
+                    "here",
+                );
+            }
+            out.push(rule);
+        }
+        out
     }
 }

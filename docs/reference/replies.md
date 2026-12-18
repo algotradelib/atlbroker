@@ -86,7 +86,7 @@ A number is read exactly as written, with its exponent if it has one, and never 
 | `[buying_power]` | **cash**, currency |
 | `[place]` | order_id, branch, symbol |
 | `[cancel]` | order_id, branch, symbol, time |
-| `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, filled, remaining, average_price, ordered_at, date, time |
+| `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, filled, remaining, rejected, average_price, ordered_at, date, time |
 
 Buying power is asked for in `[market]`'s currency, or in those its `currencies` lists, `["KRW", "USD"]`; any other is refused before sending.
 It is in the currency its reply states where it reads `currency`, a reply without it failing, and otherwise in the one asked for.
@@ -103,7 +103,7 @@ A listed order carries:
 - its reference, symbol, side and quantity, without which the listing is incomplete;
 - its order type and its time in force, as their tables give them, otherwise unknown;
 - an unknown session, which the format does not read;
-- its status, unknown for a code its table does not hold; `expired` reads as canceled;
+- its status, unknown for a code its table does not hold, or by the call's [status rules](calls.md); `expired` reads as canceled;
 - its filled quantity, `filled` or `quantity` less `remaining`, otherwise zero; `quantity or filled` reads the filled quantity as the quantity where the field is absent;
 - the time it was placed, from `ordered_at` or from `date` and `time`: a time alone is dated today and marked as assumed, or by the date asked in a history of one date, and a date alone gives no time.
 
