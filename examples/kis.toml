@@ -1,0 +1,195 @@
+# Korea Investment & Securities, domestic stocks, as the library's built-in (brokers/kis).
+name = "kis"
+doc = "KIS Open API, 한국투자증권_오픈API_전체문서_20261208"
+
+[market]
+country = "KR"
+venue = "COMBINED"
+currency = "KRW"
+open = "09:00"
+close = "15:30"
+time_zone = "Asia/Seoul"
+intervals = ["1m", "1d"]
+
+[login]
+app_key = {}
+app_secret = { secret = true }
+account_number = { prompt = "Account number (8 digits): " }
+account_product_code = { optional = true, default = "01", prompt = "Account product code: " }
+
+# FID_COND_MRKT_DIV_CODE: J is KRX, NX NXT, UN both; a login reads KRX (krx::login_config).
+[options]
+market_tape = { type = "string", default = "J", choices = ["J", "NX", "UN"] }
+
+[hosts]
+# A run paces a client without its own budget at one request a second (network::run_paced_client).
+rest = { real = "https://openapi.koreainvestment.com:9443", demo = "https://openapivts.koreainvestment.com:29443", budget = { burst = 1, per_second = 1, reserve = 0 } }
+
+[headers]
+content-type = "application/json; charset=utf-8"
+authorization = "Bearer {token}"
+appkey = "{login.app_key}"
+appsecret = "{login.app_secret}"
+custtype = "P"
+
+[response]
+ok = { rt_cd = "0" }
+code = "msg_cd"
+message = "msg1"
+unauthorized = { msg_cd = ["EGW00121", "EGW00123"] }
+# A rate-limited read holds the client a second (adapter::apply_rate_limit_refusal).
+rate_limited = { msg_cd = ["EGW00201", "EGW00215"], wait = 1 }
+
+[orders]
+reference = "{branch}:{order_id}"
+
+# tr_cont blank first, N next; the reply's F or M means more, any other the last page.
+[paging.tr_cont]
+request = { "headers.tr_cont" = { first = "", next = "N" } }
+more = { "headers.tr_cont" = ["F", "M"] }
+last = "other"
+absent = "last"
+carry = { CTX_AREA_FK100 = "ctx_area_fk100", CTX_AREA_NK100 = "ctx_area_nk100" }
+
+# Bars walk back from the oldest bar, at most 50 pages.
+[paging.back]
+before = "oldest - 1s"
+always = true
+max_pages = 50
+ends = "partial"
+
+# Minute bars stay in the day of the bound.
+[paging.back_day]
+before = "oldest - 1s same day"
+always = true
+max_pages = 50
+ends = "partial"
+
+[token]
+doc = "접근토큰발급(P)"
+method = "POST"
+path = "/oauth2/tokenP"
+request = { grant_type = "client_credentials", appkey = "{login.app_key}", appsecret = "{login.app_secret}" }
+response = { access_token = "token", expires_in = "expires_in", access_token_token_expired = "expires_at YYYY-MM-DD HH:mm:ss" }
+
+[quote]
+doc = "주식현재가 시세"
+method = "GET"
+path = "/uapi/domestic-stock/v1/quotations/inquire-price"
+headers = { tr_id = "FHKST01010100" }
+request = { FID_COND_MRKT_DIV_CODE = "{option.market_tape}", FID_INPUT_ISCD = "{symbol}" }
+response.output = { stck_shrn_iscd = "symbol", stck_prpr = "price" }
+
+[bars]
+doc = "국내주식기간별시세(일_주_월_년)"
+method = "GET"
+path = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice"
+headers = { tr_id = "FHKST03010100" }
+paging = "back"
+request = { FID_COND_MRKT_DIV_CODE = "{option.market_tape}", FID_INPUT_ISCD = "{symbol}", FID_INPUT_DATE_1 = "{before - 100d YYYYMMDD or today}", FID_INPUT_DATE_2 = "{before YYYYMMDD or today}", FID_PERIOD_DIV_CODE = "{interval}", FID_ORG_ADJ_PRC = "{adjusted}" }
+response.output2 = { stck_bsop_date = "date YYYYMMDD", stck_oprc = "open unless mod_yn=Y", stck_hgpr = "high", stck_lwpr = "low", stck_clpr = "close", acml_vol = "volume", acml_tr_pbmn = "traded_value" }
+skip = { stck_bsop_date = "" }
+
+[bars."1m today"]
+doc = "주식당일분봉조회"
+path = "/uapi/domestic-stock/v1/quotations/inquire-time-itemchartprice"
+headers = { tr_id = "FHKST03010200" }
+paging = "back_day"
+request = { FID_COND_MRKT_DIV_CODE = "{option.market_tape}", FID_INPUT_ISCD = "{symbol}", FID_INPUT_HOUR_1 = "{before HHmmss or now}", FID_PW_DATA_INCU_YN = "Y", FID_ETC_CLS_CODE = "" }
+response.output2 = { stck_bsop_date = "date YYYYMMDD", stck_cntg_hour = "time HHmmss", stck_oprc = "open unless mod_yn=Y", stck_hgpr = "high", stck_lwpr = "low", stck_prpr = "close", cntg_vol = "volume", acml_tr_pbmn = "traded_value" }
+
+[bars."1m"]
+doc = "주식일별분봉조회"
+path = "/uapi/domestic-stock/v1/quotations/inquire-time-dailychartprice"
+headers = { tr_id = "FHKST03010230" }
+paging = "back_day"
+request = { FID_COND_MRKT_DIV_CODE = "{option.market_tape}", FID_INPUT_ISCD = "{symbol}", FID_INPUT_DATE_1 = "{before YYYYMMDD or today}", FID_INPUT_HOUR_1 = "{before HHmmss or now}", FID_PW_DATA_INCU_YN = "Y", FID_FAKE_TICK_INCU_YN = "N" }
+response.output2 = { stck_bsop_date = "date YYYYMMDD", stck_cntg_hour = "time HHmmss", stck_oprc = "open unless mod_yn=Y", stck_hgpr = "high", stck_lwpr = "low", stck_prpr = "close", cntg_vol = "volume", acml_tr_pbmn = "traded_value" }
+
+[holdings]
+doc = "주식잔고조회"
+method = "GET"
+path = "/uapi/domestic-stock/v1/trading/inquire-balance"
+headers = { tr_id = { real = "TTTC8434R", demo = "VTTC8434R" } }
+paging = "tr_cont"
+request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", AFHR_FLPR_YN = "Y", OFL_YN = "", INQR_DVSN = "01", UNPR_DVSN = "01", FUND_STTL_ICLD_YN = "N", FNCG_AMT_AUTO_RDPT_YN = "N", PRCS_DVSN = "00", CTX_AREA_FK100 = "", CTX_AREA_NK100 = "" }
+response.output1 = { pdno = "symbol", prdt_name = "name", hldg_qty = "quantity", ord_psbl_qty = "sellable", pchs_avg_pric = "average_price", prpr = "last_price", evlu_amt = "market_value", evlu_pfls_amt = "profit_loss" }
+sellable = "whole holding"
+
+[instrument]
+doc = "주식기본조회"
+method = "GET"
+path = "/uapi/domestic-stock/v1/quotations/search-stock-info"
+headers = { tr_id = "CTPF1002R" }
+request = { PRDT_TYPE_CD = "300", PDNO = "{symbol}" }
+response.output = { prdt_name = "name" }
+
+[buying_power]
+doc = "매수가능조회"
+method = "GET"
+path = "/uapi/domestic-stock/v1/trading/inquire-psbl-order"
+headers = { tr_id = { real = "TTTC8908R", demo = "VTTC8908R" } }
+request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", PDNO = "", ORD_UNPR = "", ORD_DVSN = "01", CMA_EVLU_AMT_ICLD_YN = "N", OVRS_ICLD_YN = "N" }
+response.output = { nrcvb_buy_amt = "cash" }
+
+[place]
+doc = "주식주문(현금)"
+method = "POST"
+path = "/uapi/domestic-stock/v1/trading/order-cash"
+headers = { tr_id = { real = { buy = "TTTC0012U", sell = "TTTC0011U" }, demo = { buy = "VTTC0012U", sell = "VTTC0011U" } } }
+request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", PDNO = "{symbol}", ORD_DVSN = "{order_type}", ORD_QTY = "{quantity}", ORD_UNPR = "{price or 0}", EXCG_ID_DVSN_CD = { real = "{venue?}" } }
+response.output = { ODNO = "order_id", KRX_FWDG_ORD_ORGNO = "branch" }
+
+# Recognized by the built-in, each from its own server, in an HTTP 200 without an acknowledgement.
+[place.refused]
+declined = { status = 200, rt_cd = { real = "7", demo = "1" }, msg_cd = { real = ["APBK3061"], demo = ["40240000", "40570000", "40580000"] }, msg1 = { is = "text" }, output = { is = ["absent", "object"] }, acknowledgement = { "output.ODNO" = "", "output.KRX_FWDG_ORD_ORGNO" = "", "output.ORD_TMD" = "" } }
+
+# The placed quantity with QTY_ALL_ORD_YN Y; the built-in sends the remaining quantity.
+[cancel]
+doc = "주식주문(정정취소)"
+method = "POST"
+path = "/uapi/domestic-stock/v1/trading/order-rvsecncl"
+headers = { tr_id = { real = "TTTC0013U", demo = "VTTC0013U" } }
+request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", KRX_FWDG_ORD_ORGNO = "{branch}", ORGN_ODNO = "{order_id}", ORD_DVSN = "{order_type}", RVSE_CNCL_DVSN_CD = "02", ORD_QTY = "{quantity}", ORD_UNPR = "{price or 0}", QTY_ALL_ORD_YN = "Y", EXCG_ID_DVSN_CD = { real = "{venue?}" } }
+response.output = { ODNO = "order_id", KRX_FWDG_ORD_ORGNO = "branch", ORD_TMD = "time HHmmss" }
+
+[cancel.refused]
+declined = { status = 200, rt_cd = { demo = "1" }, msg_cd = { demo = ["40330000"] }, msg1 = { is = "text" }, output = { is = ["absent", "object"] }, acknowledgement = { "output.ODNO" = "", "output.KRX_FWDG_ORD_ORGNO" = "", "output.ORD_TMD" = "" } }
+
+[working_orders]
+doc = "주식정정취소가능주문조회"
+method = "GET"
+path = "/uapi/domestic-stock/v1/trading/inquire-psbl-rvsecncl"
+headers = { tr_id = "TTTC0084R" }
+paging = "tr_cont"
+request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", INQR_DVSN_1 = "0", INQR_DVSN_2 = "0", CTX_AREA_FK100 = "", CTX_AREA_NK100 = "" }
+response.output = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled" }
+status = [{ compare = "filled > 0", is = "partially filled" }, { is = "open" }]
+
+# Demo has no TTTC0084R: today's unfilled orders from the daily inquiry.
+[working_orders.demo]
+doc = "주식일별주문체결조회"
+path = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
+headers = { tr_id = "VTTC0081R" }
+request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", INQR_STRT_DT = "{now YYYYMMDD}", INQR_END_DT = "{now YYYYMMDD}", SLL_BUY_DVSN_CD = "00", PDNO = "", ORD_GNO_BRNO = "", ODNO = "", CCLD_DVSN = "02", INQR_DVSN = "00", INQR_DVSN_1 = "", INQR_DVSN_3 = "00", EXCG_ID_DVSN_CD = "KRX", CTX_AREA_FK100 = "", CTX_AREA_NK100 = "" }
+response.output1 = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled", avg_prvs = "average_price unless 0", ord_dt = "date YYYYMMDD", ord_tmd = "time HHmmss" }
+skip = { rmn_qty = "0" }
+
+[order_history]
+doc = "주식일별주문체결조회"
+method = "GET"
+path = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
+headers = { tr_id = { real = "TTTC0081R", demo = "VTTC0081R" } }
+paging = "tr_cont"
+request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", INQR_STRT_DT = "{from YYYYMMDD}", INQR_END_DT = "{to YYYYMMDD}", SLL_BUY_DVSN_CD = "00", PDNO = "", ORD_GNO_BRNO = "", ODNO = "", CCLD_DVSN = "00", INQR_DVSN = "00", INQR_DVSN_1 = "", INQR_DVSN_3 = "00", EXCG_ID_DVSN_CD = { real = "ALL", demo = "KRX" }, CTX_AREA_FK100 = "", CTX_AREA_NK100 = "" }
+response.output1 = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled", avg_prvs = "average_price unless 0", ord_dt = "date YYYYMMDD", ord_tmd = "time HHmmss", rmn_qty = "remaining", rjct_qty = "rejected" }
+# KIS states no status: derive_order_status.
+status = [{ compare = "rejected > 0, filled = 0", is = "rejected" }, { cncl_yn = "Y", is = "canceled" }, { compare = "remaining = 0, filled < quantity", is = "canceled" }, { compare = "filled = 0", is = "open" }, { compare = "filled = quantity", is = "filled" }, { is = "partially filled" }]
+
+[values]
+FID_PERIOD_DIV_CODE = { D = "1d" }
+FID_ORG_ADJ_PRC = { "0" = "adjusted", "1" = "unadjusted" }
+ORD_DVSN = { "00" = "limit day", "01" = "market day", "11" = "limit ioc", "12" = "limit fok", "13" = "market ioc", "14" = "market fok" }
+EXCG_ID_DVSN_CD = { KRX = "KRX", NXT = "NXT", SOR = "COMBINED" }
+sll_buy_dvsn_cd = { "01" = "sell", "02" = "buy" }
+ord_dvsn_cd = { "00" = "limit day", "01" = "market day", "02" = "conditional limit day", "03" = "best limit day", "04" = "primary limit day", "07" = "limit day", "11" = "limit ioc", "12" = "limit fok", "13" = "market ioc", "14" = "market fok", "15" = "best limit ioc", "16" = "best limit fok", "21" = "mid price day", "22" = "stop limit day", "23" = "mid price ioc", "24" = "mid price fok", "27" = "limit day", "28" = "best limit day", "29" = "primary limit day", "41" = "limit day", "42" = "limit ioc", "43" = "limit fok", "44" = "best limit day", "45" = "best limit ioc", "46" = "best limit fok", "47" = "primary limit day" }

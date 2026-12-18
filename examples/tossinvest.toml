@@ -1,0 +1,149 @@
+# Toss Securities, from docs/api/tossinvest/tossinvest-open-api.json and the library's built-in (brokers/tossinvest).
+name = "tossinvest"
+doc = "Toss Securities Open API"
+
+# krx::MARKET: KRX and NXT as one instrument, 09:00-15:30 KST.
+[market]
+country = "KR"
+venue = "COMBINED"
+currency = "KRW"
+open = "09:00"
+close = "15:30"
+utc_offset = "+09:00"
+intervals = ["1m", "1d"]
+
+[login]
+client_id = {}
+client_secret = { secret = true }
+
+# accountSeq from GET /api/v1/accounts (계좌 목록 조회).
+[options]
+account = { type = "integer", required = true }
+
+# Toss has no demo server.
+[hosts]
+rest = "https://openapi.tossinvest.com"
+
+[headers]
+Authorization = "Bearer {token}"
+
+# A 2xx carries result; any other status carries error.code and error.message.
+[response]
+ok = { status = "2xx" }
+code = "error.code"
+message = "error.message"
+unauthorized = { status = 401 }
+rate_limited = { status = 429 }
+retry_after = "headers.Retry-After"
+
+# nextBefore goes back as before; null on the last page.
+[paging.candles]
+carry = { before = "result.nextBefore" }
+max_pages = 50
+ends = "partial"
+always = true
+
+# nextCursor goes back as cursor; null on the last page.
+[paging.orders]
+carry = { cursor = "result.nextCursor" }
+
+[token]
+doc = "OAuth2 액세스 토큰 발급"
+method = "POST"
+path = "/oauth2/token"
+body = "form"
+request = { grant_type = "client_credentials", client_id = "{login.client_id}", client_secret = "{login.client_secret}" }
+response = { access_token = "token", expires_in = "expires_in" }
+
+[quote]
+doc = "현재가 조회"
+method = "GET"
+path = "/api/v1/prices"
+request = { symbols = "{symbol}" }
+response."result.0" = { symbol = "symbol", lastPrice = "price", currency = "currency", timestamp = "time RFC 3339" }
+
+[bars]
+doc = "캔들 차트 조회"
+method = "GET"
+path = "/api/v1/candles"
+paging = "candles"
+request = { symbol = "{symbol}", interval = "{interval}", count = "{count left max 200}", adjusted = "{adjusted}", before = "{before RFC 3339?}" }
+response.result.candles = { timestamp = "time RFC 3339", openPrice = "open", highPrice = "high", lowPrice = "low", closePrice = "close", volume = "volume", currency = "currency" }
+
+# A minute bar is stamped at its close, a daily bar at its open.
+[bars."1m"]
+stamp = "close"
+
+[holdings]
+doc = "보유 주식 조회"
+method = "GET"
+path = "/api/v1/holdings"
+headers = { X-Tossinvest-Account = "{option.account}" }
+response.result.items = { symbol = "symbol", name = "name", quantity = "quantity", averagePurchasePrice = "average_price", lastPrice = "last_price", "marketValue.amount" = "market_value", "profitLoss.amount" = "profit_loss" }
+
+[instrument]
+doc = "종목 기본 정보 조회"
+method = "GET"
+path = "/api/v1/stocks"
+request = { symbols = "{symbol}" }
+response."result.0" = { symbol = "symbol", name = "name" }
+
+[buying_power]
+doc = "매수 가능 금액 조회"
+method = "GET"
+path = "/api/v1/buying-power"
+headers = { X-Tossinvest-Account = "{option.account}" }
+currencies = ["KRW", "USD"]
+request = { currency = "{currency}" }
+response.result = { cashBuyingPower = "cash", currency = "currency" }
+
+# timeInForce carries the session: DAY is the regular session.
+[place]
+doc = "주문 생성"
+method = "POST"
+path = "/api/v1/orders"
+headers = { X-Tossinvest-Account = "{option.account}" }
+request = { symbol = "{symbol}", side = "{side}", orderType = "{order_type}", timeInForce = "{time_in_force}", quantity = "{quantity}", price = "{price?}", confirmHighValueOrder = "{confirm_high_value?}" }
+response.result = { orderId = "order_id" }
+
+[place.refused]
+opposite_pending = { status = 409, code = ["opposite-pending-order-exists"], opposing = true }
+rate_limited = { status = 429, as = "rate limit" }
+
+# The reply's orderId names the cancellation, not the order.
+[cancel]
+doc = "주문 취소"
+method = "POST"
+path = "/api/v1/orders/{orderId}/cancel"
+headers = { X-Tossinvest-Account = "{option.account}" }
+request = { orderId = "{order_id}" }
+response.result = { orderId = "order_id" }
+
+[cancel.refused]
+rate_limited = { status = 429, as = "rate limit" }
+
+# OPEN returns every open order and ignores cursor and limit.
+[working_orders]
+doc = "주문 목록 조회"
+method = "GET"
+path = "/api/v1/orders"
+headers = { X-Tossinvest-Account = "{option.account}" }
+request = { status = "OPEN" }
+response.result.orders = { orderId = "order_id", symbol = "symbol", side = "side", orderType = "order_type", timeInForce = "time_in_force", status = "status", price = "price", quantity = "quantity", "execution.filledQuantity" = "filled", "execution.averageFilledPrice" = "average_price", orderedAt = "ordered_at RFC 3339" }
+
+# CLOSED lists ended orders, as the built-in's history does.
+[order_history]
+doc = "주문 목록 조회"
+method = "GET"
+path = "/api/v1/orders"
+headers = { X-Tossinvest-Account = "{option.account}" }
+paging = "orders"
+request = { status = "CLOSED", from = "{from YYYY-MM-DD}", to = "{to YYYY-MM-DD}" }
+response.result.orders = { orderId = "order_id", symbol = "symbol", side = "side", orderType = "order_type", timeInForce = "time_in_force", status = "status", price = "price", quantity = "quantity", "execution.filledQuantity" = "filled", "execution.averageFilledPrice" = "average_price", orderedAt = "ordered_at RFC 3339" }
+
+[values]
+side = { BUY = "buy", SELL = "sell" }
+orderType = { LIMIT = "limit", MARKET = "market" }
+timeInForce = { DAY = "day", CLS = { read = "day" }, OPG = { read = "day" } }
+adjusted = { "true" = "adjusted", "false" = "unadjusted" }
+status = { PENDING = "open", PENDING_CANCEL = "cancel pending", PENDING_REPLACE = "replace pending", PARTIAL_FILLED = "partially filled", FILLED = "filled", CANCELED = "canceled", REJECTED = "rejected", REPLACED = "replaced", CANCEL_REJECTED = "cancel rejected", REPLACE_REJECTED = "replace rejected" }

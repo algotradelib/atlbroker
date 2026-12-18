@@ -1,0 +1,200 @@
+# Kiwoom domestic stocks, from kiwoom-rest-api-spec.json and the library's built-in client.
+name = "kiwoom"
+doc = "Kiwoom Securities REST API, domestic stocks"
+
+[market]
+country = "KR"
+venue = "COMBINED"
+currency = "KRW"
+open = "09:00"
+close = "15:30"
+utc_offset = "+09:00"
+intervals = ["1m", "1d"]
+
+[login]
+appkey = {}
+secretkey = { secret = true }
+
+[hosts]
+rest = { real = "https://api.kiwoom.com", demo = "https://mockapi.kiwoom.com" }
+
+# The api-id header names the operation; the path only its group.
+[headers]
+authorization = "Bearer {token}"
+
+[response]
+ok = { return_code = 0 }
+code = "return_msg [2000]({}:*)"
+message = "return_msg"
+unauthorized = { return_code = ["8005", "8010"] }
+rate_limited = [{ return_code = ["1700", "1701", "1702", "1687"], wait = 1 }, { status = 429, wait = 1 }]
+
+# The order replies carry no stk_cd, so the symbol is the one sent.
+[orders]
+reference = "{order_id}:{symbol}"
+
+# cont-yn Y and next-key go back on the next request.
+[paging.cont]
+request = { "headers.cont-yn" = { next = "Y" } }
+more = { "headers.cont-yn" = ["Y"] }
+last = "other"
+carry = { "headers.next-key" = "headers.next-key" }
+max_pages = 50
+
+[paging.bars]
+request = { "headers.cont-yn" = { next = "Y" } }
+more = { "headers.cont-yn" = ["Y"] }
+last = "other"
+carry = { "headers.next-key" = "headers.next-key" }
+max_pages = 50
+always = true
+
+[token]
+doc = "au10001"
+method = "POST"
+path = "/oauth2/token"
+request = { grant_type = "client_credentials", appkey = "{login.appkey}", secretkey = "{login.secretkey}" }
+response = { token = "token", expires_dt = "expires_at YYYYMMDDHHmmss required" }
+ok = { return_code = 0 }
+
+[quote]
+doc = "ka10007"
+method = "POST"
+path = "/api/dostk/mrkcond"
+headers = { api-id = "ka10007" }
+request = { stk_cd = "{symbol}" }
+response = { cur_prc = "price unsigned", trde_qty = "volume unsigned", date = "date YYYYMMDD", tm = "time HHmmss" }
+
+[bars]
+doc = "ka10081"
+method = "POST"
+path = "/api/dostk/chart"
+paging = "bars"
+headers = { api-id = "ka10081" }
+request = { stk_cd = "{symbol}", base_dt = "{before YYYYMMDD or today}", upd_stkpc_tp = "{adjusted}" }
+response.stk_dt_pole_chart_qry = { dt = "date YYYYMMDD", open_pric = "open unsigned optional", high_pric = "high unsigned", low_pric = "low unsigned", cur_prc = "close unsigned", trde_qty = "volume unsigned", trde_prica = "traded_value unsigned" }
+
+[bars."1m"]
+doc = "ka10080"
+headers = { api-id = "ka10080" }
+request = { stk_cd = "{symbol}", tic_scope = "1", upd_stkpc_tp = "{adjusted}", base_dt = "{before YYYYMMDD or today}" }
+response.stk_min_pole_chart_qry = { cntr_tm = "time YYYYMMDDHHmmss", open_pric = "open unsigned optional", high_pric = "high unsigned", low_pric = "low unsigned", cur_prc = "close unsigned", trde_qty = "volume unsigned" }
+
+[holdings]
+doc = "kt00018"
+method = "POST"
+path = "/api/dostk/acnt"
+paging = "cont"
+headers = { api-id = "kt00018" }
+request = { qry_tp = "1", dmst_stex_tp = "KRX" }
+response.acnt_evlt_remn_indv_tot = { stk_cd = "symbol from A{}", stk_nm = "name", rmnd_qty = "quantity unsigned", trde_able_qty = "sellable unsigned", pur_pric = "average_price unsigned", cur_prc = "last_price unsigned", evlt_amt = "market_value unsigned", evltv_prft = "profit_loss" }
+# The KRX login states the sellable quantity covers every share held.
+sellable = "whole holding"
+unique = "symbol"
+rows = "optional"
+
+[instrument]
+doc = "ka10100"
+method = "POST"
+path = "/api/dostk/stkinfo"
+headers = { api-id = "ka10100" }
+request = { stk_cd = "{symbol}" }
+response = { name = "name" }
+
+[buying_power]
+doc = "kt00001"
+method = "POST"
+path = "/api/dostk/acnt"
+headers = { api-id = "kt00001" }
+request = { qry_tp = "3" }
+response = { "100stk_ord_alow_amt" = "cash" }
+
+[place]
+doc = "kt10000, kt10001"
+method = "POST"
+path = "/api/dostk/ordr"
+headers = { api-id = { buy = "kt10000", sell = "kt10001" } }
+request = { dmst_stex_tp = "{venue}", stk_cd = "{symbol}", ord_qty = "{quantity}", ord_uv = "{price or ''}", trde_tp = "{order_type}", cond_uv = "" }
+response = { ord_no = "order_id" }
+
+# return_code 20 states the refusal's code in return_msg as [2000](CODE:text).
+[place.refused]
+declined = { status = 200, return_code = 20, code = { demo = ["800033", "RC4057", "RC4058"], real = ["571445"] }, acknowledgement = { ord_no = "", cncl_qty = "0", mdfy_qty = "0" } }
+throttled = { status = "2xx", return_code = ["1700", "1701", "1702", "1687"], as = "rate limit", wait = 1 }
+too_many = { status = 429, as = "rate limit", wait = 1 }
+login = { status = "2xx", return_code = ["1512", "1513", "1514", "1515", "1516", "8001", "8002", "8003", "8005", "8006", "8009", "8010", "8011", "8012", "8015", "8016", "8020", "8030", "8031", "8040", "8050", "8103"], as = "authentication" }
+invalid = { status = "2xx", return_code = ["1501", "1504", "1505", "1511", "1517", "1901", "1902", "1903", "8104", "8200"] }
+
+[cancel]
+doc = "kt10003"
+method = "POST"
+path = "/api/dostk/ordr"
+headers = { api-id = "kt10003" }
+# cncl_qty 0 cancels the whole remainder.
+request = { dmst_stex_tp = "{venue}", orig_ord_no = "{order_id}", stk_cd = "{symbol}", cncl_qty = "0" }
+response = { ord_no = "order_id" }
+
+[cancel.refused]
+declined = { status = 200, return_code = 20, code = { demo = ["RC4033"], real = ["506550"] }, acknowledgement = { ord_no = "", cncl_qty = "0", mdfy_qty = "0" } }
+throttled = { status = "2xx", return_code = ["1700", "1701", "1702", "1687"], as = "rate limit", wait = 1 }
+too_many = { status = 429, as = "rate limit", wait = 1 }
+login = { status = "2xx", return_code = ["1512", "1513", "1514", "1515", "1516", "8001", "8002", "8003", "8005", "8006", "8009", "8010", "8011", "8012", "8015", "8016", "8020", "8030", "8031", "8040", "8050", "8103"], as = "authentication" }
+invalid = { status = "2xx", return_code = ["1501", "1504", "1505", "1511", "1517", "1901", "1902", "1903", "8104", "8200"] }
+
+[working_orders]
+doc = "ka10075"
+method = "POST"
+path = "/api/dostk/acnt"
+paging = "cont"
+headers = { api-id = "ka10075" }
+request = { all_stk_tp = "0", trde_tp = "0", stk_cd = "", stex_tp = "0" }
+response.oso = { ord_no = "order_id", stk_cd = "symbol from A{}", stk_nm = "name", io_tp_nm = "side", trde_tp = ["order_type", "time_in_force"], ord_stt = "status", ord_qty = "quantity unsigned", ord_pric = "price unsigned unless 0", cntr_qty = "filled unsigned", oso_qty = "remaining unsigned", tm = "time HHmmss" }
+rows = "optional"
+# A positive oso_qty keeps an order open whatever ord_stt says.
+status = [{ ord_stt = ["체결", "취소"], compare = "remaining > 0, filled > 0", is = "partially filled" }, { ord_stt = ["체결", "취소"], compare = "remaining > 0", is = "open" }, { read = "ord_stt" }]
+
+[order_history]
+doc = "kt00007"
+method = "POST"
+path = "/api/dostk/acnt"
+paging = "cont"
+headers = { api-id = "kt00007" }
+request = { ord_dt = "{from YYYYMMDD}", qry_tp = "1", stk_bond_tp = "1", sell_tp = "0", stk_cd = "", fr_ord_no = "", dmst_stex_tp = "%" }
+response.acnt_ord_cntr_prps_dtl = { ord_no = "order_id", stk_cd = "symbol from A{}", stk_nm = "name", io_tp_nm = "side", trde_tp = ["order_type", "time_in_force"], acpt_tp = "status", ord_qty = "quantity unsigned", ord_uv = "price unsigned unless 0", cntr_qty = "filled unsigned", ord_remnq = "remaining unsigned", cntr_uv = "average_price unsigned unless 0", ord_tm = "time HH:mm:ss" }
+rows = "optional"
+max_days = 1
+status = [{ mdfy_cncl = "취소확인", is = "canceled" }, { mdfy_cncl = "정정확인", is = "replaced" }, { compare = "filled > 0, remaining = 0", is = "filled" }, { compare = "filled > 0", is = "partially filled" }, { read = "acpt_tp" }]
+
+[values]
+upd_stkpc_tp = { "1" = "adjusted", "0" = "unadjusted" }
+dmst_stex_tp = { KRX = "KRX", NXT = "NXT", SOR = "COMBINED" }
+io_tp_nm = { contains = { "매수" = "buy", "매도" = "sell" } }
+ord_stt = { "접수" = "open", "확인" = "open", "체결" = "filled", "취소" = "canceled" }
+acpt_tp = { "접수" = "open", "확인" = "open", "체결" = "filled", "취소" = "canceled" }
+
+# Orders send the code; ka10075 lists the first label and kt00007 the second.
+[values.trde_tp]
+"0" = "limit day"
+"3" = "market day"
+"10" = "limit ioc"
+"13" = "market ioc"
+"20" = "limit fok"
+"23" = "market fok"
+"보통" = { read = "limit day" }
+"지정가" = { read = "limit day" }
+"시장가" = { read = "market day" }
+"보통(IOC)" = { read = "limit ioc" }
+"지정가(IOC)" = { read = "limit ioc" }
+"시장가(IOC)" = { read = "market ioc" }
+"보통(FOK)" = { read = "limit fok" }
+"지정가(FOK)" = { read = "limit fok" }
+"시장가(FOK)" = { read = "market fok" }
+"조건부지정가" = { read = "conditional limit day" }
+"최유리지정가" = { read = "best limit day" }
+"최우선지정가" = { read = "primary limit day" }
+"최유리(IOC)" = { read = "best limit ioc" }
+"최유리(FOK)" = { read = "best limit fok" }
+"중간가" = { read = "mid price day" }
+"중간가(IOC)" = { read = "mid price ioc" }
+"중간가(FOK)" = { read = "mid price fok" }
+"스톱지정가" = { read = "stop limit day" }

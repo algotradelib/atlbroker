@@ -1,0 +1,137 @@
+# Binance Spot on its testnet, as algotradelib's built-in broker.
+name = "binance"
+doc = "Binance Spot testnet REST API (docs/api/binance/testnet/rest-api.md)"
+
+[market]
+country = "KR"
+venue = "unspecified"
+currency = "USDT"
+time_zone = "UTC"
+intervals = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"]
+
+[login]
+api_key = {}
+secret_key = { secret = true }
+
+[hosts]
+rest = { demo = "https://testnet.binance.vision", budget = { burst = 10, per_second = 1, reserve = 2 } }
+
+[headers]
+Accept = "application/json"
+
+[signing]
+scheme = "ed25519"
+key = "{login.secret_key}"
+
+[response]
+ok = { status = "2xx" }
+code = "code"
+message = "msg"
+unauthorized = [{ status = 401 }, { code = [-2014, -2015] }]
+rate_limited = { status = [418, 429], wait = 1 }
+retry_after = "headers.Retry-After"
+
+[paging.klines]
+before = "oldest - 1ms"
+page_size = 1000
+
+[orders]
+reference = "{symbol}:{order_id}"
+
+[quote]
+doc = "Symbol price ticker"
+method = "GET"
+path = "/api/v3/ticker/price"
+signed = false
+no_match = "fail"
+request = { symbols = "[\"{symbol}\"]" }
+response."[last symbol={symbol}]" = { symbol = "symbol", price = "price" }
+
+[bars]
+doc = "Kline/Candlestick data"
+method = "GET"
+path = "/api/v3/klines"
+signed = false
+paging = "klines"
+in_progress = "dropped"
+adjusted = false
+request = { symbol = "{symbol}", interval = "{interval}", endTime = "{before epoch ms?}", limit = "1000" }
+response = { "0" = "time epoch ms", "1" = "open", "2" = "high", "3" = "low", "4" = "close", "5" = "volume", "7" = "traded_value" }
+
+[holdings]
+doc = "Account information"
+method = "GET"
+path = "/api/v3/account"
+headers = { X-MBX-APIKEY = "{login.api_key}" }
+sellable = "whole holding"
+request = { omitZeroBalances = "true", timestamp = "{now epoch ms}" }
+response.balances = { asset = "symbol {}USDT", free = ["sellable", "quantity"], locked = "quantity" }
+skip = { asset = "USDT" }
+
+[instrument]
+doc = "Exchange information"
+method = "GET"
+path = "/api/v3/exchangeInfo"
+signed = false
+no_match = "fail"
+request = { symbol = "{symbol}" }
+response."symbols[first symbol={symbol}]" = { symbol = "symbol", "filters[last filterType=LOT_SIZE]" = { stepSize = "lot" }, "filters[last filterType=PRICE_FILTER]" = { tickSize = "tick" } }
+
+[buying_power]
+doc = "Account information"
+method = "GET"
+path = "/api/v3/account"
+headers = { X-MBX-APIKEY = "{login.api_key}" }
+no_match = "zero"
+request = { omitZeroBalances = "true", timestamp = "{now epoch ms}" }
+response."balances[last asset={currency}]" = { free = "cash" }
+
+[place]
+doc = "New order"
+method = "POST"
+path = "/api/v3/order"
+headers = { X-MBX-APIKEY = "{login.api_key}" }
+body = "query"
+request = { symbol = "{symbol}", side = "{side}", type = "{order_type}", timeInForce = { limit = "{time_in_force}" }, quantity = "{quantity}", price = "{price?}", timestamp = "{now epoch ms}" }
+response = { orderId = "order_id" }
+unknown = { code = [-1000, -1001, -1006, -1007] }
+echo = { symbol = "symbol", side = "side", type = "type", timeInForce = "timeInForce", origQty = "quantity", price = "price" }
+
+[place.refused]
+throttled = { status = [418, 429], as = "rate limit" }
+login = { status = 401, as = "authentication" }
+key = { status = "4xx", code = [-2014, -2015], as = "authentication" }
+declined = { status = "4xx" }
+
+[cancel]
+doc = "Cancel order"
+method = "DELETE"
+path = "/api/v3/order"
+headers = { X-MBX-APIKEY = "{login.api_key}" }
+request = { symbol = "{symbol}", orderId = "{order_id}", timestamp = "{now epoch ms}" }
+response = { symbol = "symbol", orderId = "order_id" }
+unknown = { code = [-1000, -1001, -1006, -1007] }
+echo = { symbol = "symbol", orderId = "orderId" }
+
+[cancel.refused]
+throttled = { status = [418, 429], as = "rate limit" }
+login = { status = 401, as = "authentication" }
+key = { status = "4xx", code = [-2014, -2015], as = "authentication" }
+declined = { status = "4xx" }
+
+[working_orders]
+doc = "Current open orders"
+method = "GET"
+path = "/api/v3/openOrders"
+headers = { X-MBX-APIKEY = "{login.api_key}" }
+request = { timestamp = "{now epoch ms}" }
+response = { symbol = "symbol", orderId = "order_id", side = "side", type = "order_type", timeInForce = "time_in_force", status = "status", origQty = "quantity", price = "price unless 0", executedQty = "filled", time = "ordered_at epoch ms" }
+
+[order_history]
+incomplete = "Binance's order history is asked per symbol"
+
+[values]
+side = { BUY = "buy", SELL = "sell" }
+type = { LIMIT = "limit", MARKET = "market" }
+timeInForce = { GTC = ["day", "gtc"], IOC = "ioc", FOK = { read = "fok" } }
+status = { NEW = "open", PENDING_NEW = "open", PARTIALLY_FILLED = "partially filled", FILLED = "filled", CANCELED = "canceled", PENDING_CANCEL = "cancel pending", REJECTED = "rejected", EXPIRED = "expired", EXPIRED_IN_MATCH = "expired" }

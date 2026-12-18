@@ -1,0 +1,150 @@
+# Alpaca, from its Trading API and Market Data API OpenAPI files; it behaves as the library's built-in.
+name = "alpaca"
+doc = "Alpaca Trading API and Market Data API"
+
+[market]
+country = "US"
+venue = "unspecified"
+currency = "USD"
+open = "09:30"
+close = "16:00"
+time_zone = "America/New_York"
+intervals = ["1m", "5m", "15m", "30m", "1h", "1d"]
+
+[login]
+key_id = {}
+secret_key = { secret = true }
+
+[hosts]
+# Each host paced at a burst of 2 with 1 a second, 1 of the burst kept for orders.
+rest = { real = "https://api.alpaca.markets", demo = "https://paper-api.alpaca.markets", budget = { burst = 2, per_second = 1, reserve = 1 } }
+data = { real = "https://data.alpaca.markets", demo = "https://data.alpaca.markets", budget = { burst = 2, per_second = 1, reserve = 1 } }
+
+[headers]
+APCA-API-KEY-ID = "{login.key_id}"
+APCA-API-SECRET-KEY = "{login.secret_key}"
+
+# No envelope: a 2xx is a success, and a failure's body is {"code", "message"}.
+[response]
+ok = { status = "2xx" }
+code = "code"
+message = "message"
+unauthorized = { status = 401 }
+rate_limited = { status = 429 }
+retry_at = "headers.X-RateLimit-Reset"
+
+[orders]
+unique_references = true
+
+# next_page_token goes back as page_token; absent, null or empty is the last page.
+[paging.page_token]
+carry = { page_token = "next_page_token" }
+
+# The next page holds the orders submitted before the last row's.
+[paging.until]
+carry = { until = "last.submitted_at" }
+
+# 500 rows may be a cut listing.
+[paging.open]
+full_page = 500
+
+[quote]
+doc = "Latest trade (single symbol)"
+host = "data"
+method = "GET"
+path = "/v2/stocks/{symbol}/trades/latest"
+request = { symbol = "{symbol}", feed = "iex" }
+response.trade = { p = "price", t = "time RFC 3339" }
+
+[bars]
+doc = "Historical bars (single symbol)"
+host = "data"
+method = "GET"
+path = "/v2/stocks/{symbol}/bars"
+paging = "page_token"
+request = { symbol = "{symbol}", timeframe = "{interval}", feed = "iex", adjustment = "{adjusted}", sort = "desc", start = "2015-01-01T00:00:00Z", end = "{before + 1s RFC 3339 or now}", limit = "{count + 1 max 10000}" }
+response.bars = { t = "time RFC 3339", o = "open", h = "high", l = "low", c = "close", v = "volume" }
+order = "newest first"
+in_progress = "dropped"
+max_count = 9999
+
+[holdings]
+doc = "All Open Positions"
+method = "GET"
+path = "/v2/positions"
+sellable = "whole holding"
+keep = { asset_class = "us_equity" }
+unique = "symbol"
+response = { symbol = "symbol", qty = "quantity", qty_available = "sellable", avg_entry_price = "average_price", current_price = "last_price", market_value = "market_value", unrealized_pl = "profit_loss" }
+
+[instrument]
+doc = "Get an Asset by ID or Symbol"
+method = "GET"
+path = "/v2/assets/{symbol_or_asset_id}"
+request = { symbol_or_asset_id = "{symbol}" }
+response = { symbol = "symbol", name = "name" }
+
+[place]
+doc = "Create an Order"
+method = "POST"
+path = "/v2/orders"
+request = { symbol = "{symbol}", qty = "{quantity}", side = "{side}", type = "{order_type}", time_in_force = "day", limit_price = "{price?}" }
+response = { id = "order_id" }
+
+# Refusals seen on the paper host; 401 is the gateway's, before any route.
+[place.refused]
+gateway = { status = 401, as = "authentication" }
+forbidden = { status = 403, code = ["40310000"] }
+unprocessable = { status = 422, code = ["42210000"] }
+
+# 204 No Content, also for an order already canceled.
+[cancel]
+doc = "Delete Order by ID"
+method = "DELETE"
+path = "/v2/orders/{order_id}"
+request = { order_id = "{order_id}" }
+ok = { status = "2xx", body = "any" }
+
+[cancel.refused]
+gateway = { status = 401, as = "authentication" }
+not_cancelable = { status = 422, code = ["42210000"] }
+
+[working_orders]
+doc = "Get All Orders"
+method = "GET"
+path = "/v2/orders"
+paging = "open"
+keep = { asset_class = "us_equity" }
+unique = "order_id"
+request = { status = "open", limit = "500", direction = "asc" }
+response = { id = "order_id", symbol = "symbol", side = "side", type = "order_type", time_in_force = "time_in_force", status = "status", limit_price = "price", qty = "quantity", filled_qty = "filled", filled_avg_price = "average_price", submitted_at = "ordered_at RFC 3339" }
+
+[order_history]
+doc = "Get All Orders"
+method = "GET"
+path = "/v2/orders"
+paging = "until"
+keep = { asset_class = "us_equity" }
+unique = "order_id"
+request = { status = "all", direction = "desc", limit = "500", after = "{from start - 1s RFC 3339}", until = "{to end RFC 3339}" }
+response = { id = "order_id", symbol = "symbol", side = "side", type = "order_type", time_in_force = "time_in_force", status = "status", limit_price = "price", qty = "quantity", filled_qty = "filled", filled_avg_price = "average_price", submitted_at = "ordered_at RFC 3339" }
+
+[values]
+timeframe = { 1Min = "1m", 5Min = "5m", 15Min = "15m", 30Min = "30m", 1Hour = "1h", 1Day = "1d" }
+adjustment = { all = "adjusted", raw = "unadjusted" }
+type = { limit = "limit", market = "market", stop_limit = { read = "stop limit" } }
+time_in_force = { day = "day", ioc = "ioc", fok = "fok" }
+
+[values.status]
+new = "open"
+accepted = "open"
+pending_new = "open"
+accepted_for_bidding = "open"
+partially_filled = "partially filled"
+filled = "filled"
+canceled = "canceled"
+expired = "expired"
+rejected = "rejected"
+pending_cancel = "cancel pending"
+pending_replace = "replace pending"
+replaced = "replaced"
