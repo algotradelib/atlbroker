@@ -579,6 +579,7 @@ inline Found find(const json::value* root, std::string_view path, const json::va
 }
 
 /** @brief Whether a value is a JSON number with a fraction or an exponent, kept as its text by `parse_exact`. */
+// Every check that a reply value is a JSON string excludes these, as `text_of` and `unacknowledged` do.
 inline bool fraction(const json::value& value) {
   return value.is_string() && !value.as_string().empty() && value.as_string()[0] == '\xFF';
 }
