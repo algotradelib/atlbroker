@@ -44,7 +44,7 @@ response."data.0" = { code = "symbol from X{}", last = "price unsigned", vol = "
 method = "GET"
 path = "/bars"
 paging = "bars"
-request = { code = "{symbol}", count = "{count + 1 max 4}", to = "{before - 1s RFC 3339 or now}" }
+request = { code = "{symbol}", count = "{count left + 1 max 3}", to = "{before - 1s RFC 3339 or now}", day = "{before - 100d YYYYMMDD or today}" }
 response.rows = { t = "time epoch ms", o = "open", h = "high", l = "low", c = "close", v = "volume" }
 
 [holdings]
@@ -67,7 +67,7 @@ response."balances[last asset={currency}]" = { free = "cash" }
 [place]
 method = "POST"
 path = "/orders"
-request = { code = "{symbol}", side = "{side}", ord = "{order_type}", tif = "{time_in_force}", qty = "{quantity}", price = "{price?}", kind = { market = "M" }, venue = "{venue?}" }
+request = { code = "{symbol}", side = "{side}", ord = "{order_type}", tif = { limit = "{time_in_force}" }, qty = "{quantity}", price = "{price?}", venue = "{venue?}" }
 response = { id = "order_id" }
 
 [cancel]
@@ -88,5 +88,5 @@ response.rows = { id = "order_id", code = "symbol", lbl = "side", ord = "order_t
 [values]
 side = { B = "buy", S = "sell" }
 lbl = { contains = { BUY = "buy", SELL = "sell" } }
-ord = { "00" = "limit day", "11" = "limit ioc", "01" = "market day" }
+ord = { "00" = "limit day", "11" = "limit ioc", "01" = "market day", "02" = "market ioc" }
 tif = { G = ["gtc", "fok"], IOC = "ioc", X = { read = "ioc" }, omit = ["day"] }

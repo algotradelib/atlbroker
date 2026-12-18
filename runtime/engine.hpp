@@ -56,11 +56,12 @@ enum class Absent {
   TODAY,
 };
 
-/** @brief A date sent as the instant it begins, or begins plus 24 hours. */
+/** @brief A date sent as the instant it begins, or begins plus 24 hours; a count as the bars still wanted. */
 enum class Edge {
   NONE,
   START,
   END,
+  LEFT,
 };
 
 /** @brief How a date or a time is written. */
@@ -1032,6 +1033,8 @@ inline atl::OrderStatus status_of(std::string_view word) {
 /** @brief The values a call's templates send. */
 struct Values {
   std::map<Name, std::string> text_;
+  /** @brief Bars: those still wanted. */
+  long long left_{0};
   std::string side_;
   std::string type_;
   std::optional<std::chrono::system_clock::time_point> before_;
@@ -1098,6 +1101,7 @@ public:
       values.text_[Name::COUNT] = std::to_string(query.count_);
       values.text_[Name::ADJUSTED] = query.adjusted_ ? "adjusted" : "unadjusted";
       values.before_ = query.before_;
+      values.left_ = query.count_;
       atl::BarSeries out;
       out.instrument_ = query.instrument_;
       out.interval_ = query.interval_;
@@ -1121,7 +1125,7 @@ public:
         bar.volume_ = required(call, &row, "volume");
         bar.traded_value_ = number(call, &row, "traded_value");
         out.bars_.push_back(bar);
-        values.text_[Name::COUNT] = std::to_string(wanted - std::min(out.bars_.size(), wanted));
+        values.left_ = static_cast<long long>(wanted - std::min(out.bars_.size(), wanted));
         return out.bars_.size() >= wanted;
       });
       std::sort(out.bars_.begin(), out.bars_.end(), [](const atl::Bar& lhs, const atl::Bar& rhs) {
@@ -1456,7 +1460,7 @@ private:
         }
       }
       if (got && piece.name_ == Name::COUNT) {
-        const auto count = std::stoll(*got) + piece.offset_;
+        const auto count = (piece.edge_ == Edge::LEFT ? values.left_ : std::stoll(*got)) + piece.offset_;
         got = std::to_string(piece.cap_ > 0 ? std::min(count, piece.cap_) : count);
       }
       if (

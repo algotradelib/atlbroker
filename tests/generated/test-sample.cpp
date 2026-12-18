@@ -879,9 +879,11 @@ TEST_CASE("a value by order type is sent for that type and an unspecified venue 
   auto script = std::make_shared<Script>();
   auto client = forms_client(script);
   script->add(200, R"({"id":"1"})");
-  REQUIRE(client->place(order("AAPL", atl::OrderSide::BUY, atl::OrderType::MARKET, "3", std::nullopt)));
+  REQUIRE(client->place(
+    order("AAPL", atl::OrderSide::BUY, atl::OrderType::MARKET, "3", std::nullopt, atl::TimeInForce::IMMEDIATE_OR_CANCEL)
+  ));
   REQUIRE(script->sent_.size() == 1);
-  CHECK(script->sent_[0].body_ == R"({"code":"AAPL","side":"B","ord":"01","qty":"3","kind":"M"})");
+  CHECK(script->sent_[0].body_ == R"({"code":"AAPL","side":"B","ord":"02","qty":"3"})");
 }
 
 TEST_CASE("a count is what is still wanted with its offset and cap and a bound falls back to now", "[forms]") {
@@ -900,8 +902,9 @@ TEST_CASE("a count is what is still wanted with its offset and cap and a bound f
   REQUIRE(series);
   CHECK(series.value().bars_.size() == 3);
   REQUIRE(script->sent_.size() == 2);
-  CHECK(script->sent_[0].target_ == "/bars?code=AAPL&count=4&to=2026-03-02T15%3A59%3A59Z");
-  CHECK(script->sent_[1].target_ == "/bars?code=AAPL&count=2&to=2026-03-02T15%3A59%3A59Z&until=1772460000000");
+  const std::string bound = "&to=2026-03-02T15%3A59%3A59Z&day=20251122";
+  CHECK(script->sent_[0].target_ == "/bars?code=AAPL&count=3" + bound);
+  CHECK(script->sent_[1].target_ == "/bars?code=AAPL&count=2" + bound + "&until=1772460000000");
 }
 
 TEST_CASE("a date range is sent as the market's instants and a list repeats its key", "[forms]") {

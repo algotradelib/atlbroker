@@ -79,7 +79,7 @@ A placeholder is a value's name, a format for a date or a time, and what to send
 | `{before RFC 3339 or now}` | a time, or the time of the call; `or today` sends the start of the market's day |
 | `{before - 1s epoch ms}` | a time moved by `ms`, `s`, `h` or `d` |
 | `{from start RFC 3339}` | the instant a day begins in the market's time; `end` is 24 hours later |
-| `{count + 1 max 200}` | a count moved by a number, and at most the number after `max` |
+| `{count left + 1 max 200}` | the bars a page still wants, moved by a number, and at most the number after `max`; `{count + 1}` moves the asked count |
 
 A call has these values:
 
@@ -90,7 +90,7 @@ A call has these values:
 | `{token}` | every call but `[token]`, with a `[token]` | never |
 | `{now FORMAT}` | every call: the time of the call | never |
 | `{symbol}` | quote, bars, instrument, place, cancel | never |
-| `{interval}`, `{count}`, `{adjusted}` | bars; `{count}` is the bars still wanted on each page | never |
+| `{interval}`, `{count}`, `{adjusted}` | bars | never |
 | `{before FORMAT}` | bars: the newest bar asked for | when the latest bars are asked for |
 | `{currency}` | buying_power | never |
 | `{side}`, `{order_type}`, `{time_in_force}`, `{venue}` | place, cancel | never, but `{venue?}` leaves an unspecified venue out |

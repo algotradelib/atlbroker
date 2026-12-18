@@ -323,6 +323,7 @@ fn template(t: &Template) -> String {
                         None => "engine::Edge::NONE",
                         Some(Edge::Start) => "engine::Edge::START",
                         Some(Edge::End) => "engine::Edge::END",
+                        Some(Edge::Left) => "engine::Edge::LEFT",
                     }
                     .to_string(),
                 ];

@@ -89,11 +89,12 @@ pub enum Absent {
     Today,
 }
 
-/// `start` or `end`: the instant a date begins, or begins plus 24 hours.
+/// `start` or `end`: the instant a date begins, or begins plus 24 hours; `left`: the bars a page still wants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
     Start,
     End,
+    Left,
 }
 
 #[derive(Clone, Debug)]
@@ -270,7 +271,7 @@ impl Reader<'_> {
         };
         let (name_text, mut rest) = body.split_once(' ').map_or((body, ""), |(n, r)| (n, r.trim()));
         let mut edge = None;
-        for (word, e) in [("start", Edge::Start), ("end", Edge::End)] {
+        for (word, e) in [("start", Edge::Start), ("end", Edge::End), ("left", Edge::Left)] {
             if rest == word || rest.starts_with(&format!("{word} ")) {
                 edge = Some(e);
                 rest = rest[word.len()..].trim_start();
@@ -329,14 +330,14 @@ impl Reader<'_> {
             return None;
         };
         let timed = matches!(name, Name::Before | Name::From | Name::To | Name::Now);
-        let misplaced = if edge.is_some() && !matches!(name, Name::From | Name::To) {
+        let misplaced = if edge == Some(Edge::Left) && name != Name::Count {
+            Some("`left`")
+        } else if edge.is_some_and(|e| e != Edge::Left) && !matches!(name, Name::From | Name::To) {
             Some("`start` and `end`")
         } else if offset != 0 && !timed && name != Name::Count {
             Some("an offset")
         } else if cap.is_some() && name != Name::Count {
             Some("`max`")
-        } else if matches!(absent, Absent::Or(ref t) if t == "now" || t == "today") && name != Name::Before {
-            Some("`or now` and `or today`")
         } else {
             None
         };
@@ -350,8 +351,8 @@ impl Reader<'_> {
             return None;
         }
         let absent = match absent {
-            Absent::Or(t) if t == "now" => Absent::Now,
-            Absent::Or(t) if t == "today" => Absent::Today,
+            Absent::Or(t) if t == "now" && name == Name::Before => Absent::Now,
+            Absent::Or(t) if t == "today" && name == Name::Before => Absent::Today,
             other => other,
         };
         let dated = timed;
