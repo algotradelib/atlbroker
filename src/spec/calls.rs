@@ -115,6 +115,8 @@ pub struct Call {
     pub unsigned: bool,
     /// Place and cancel: replies whose outcome is unknown, never a refusal.
     pub unknown: Vec<Pred>,
+    /// Place and cancel: reply paths and the request fields they repeat, with `or absent`.
+    pub echo: Vec<(String, String, bool, Span)>,
 }
 
 /// A case's interval, environment and `today`, a bound in today's market day or none.
@@ -177,7 +179,7 @@ impl Reader<'_> {
             known.push("incomplete");
         }
         if op.is_some_and(Op::is_order) {
-            known.push("unknown");
+            known.extend(["unknown", "echo"]);
         }
         if op == Some(Op::Holdings) {
             known.push("sellable");
@@ -227,6 +229,7 @@ impl Reader<'_> {
             skip: None,
             unsigned: false,
             unknown: vec![],
+            echo: vec![],
         };
         for case in &cases {
             let mut merged: Vec<Entry> = rest
@@ -429,6 +432,17 @@ impl Reader<'_> {
                 }
                 "refused" if sided => call.refused = self.refusals(&e.value, &format!("{}.refused", entry.key)),
                 "unknown" => call.unknown = self.preds(&e.value, &what),
+                "echo" => {
+                    for f in self.any_table(&e.value, &what).unwrap_or_default() {
+                        if let Some(sent) = self.str_of(&f.value, &format!("{what}.{}", f.key)) {
+                            let (field, absent) = match sent.strip_suffix(" or absent") {
+                                Some(field) => (field, true),
+                                None => (sent, false),
+                            };
+                            call.echo.push((f.key.clone(), field.to_string(), absent, f.value.span));
+                        }
+                    }
+                }
                 "refused" => {
                     let message = if op.is_some_and(Op::is_listing) {
                         format!(

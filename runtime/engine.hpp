@@ -292,6 +292,13 @@ struct Call {
   std::vector<Refusal> refused_;
   /** @brief Replies whose outcome is unknown, never a refusal. */
   std::vector<Pred> unknown_;
+  /** @brief Reply paths that repeat a request field; with `absent_` the reply lacks it when it was not sent. */
+  struct Echo {
+    std::string path_;
+    std::string field_;
+    bool absent_{false};
+  };
+  std::vector<Echo> echo_;
   std::string incomplete_;
   /** @brief Holdings: `sellable` covers the whole holding. */
   bool whole_holding_{false};
@@ -1400,6 +1407,7 @@ public:
       check_placement(call, order, values);
       const auto http = write(call, values);
       const Reply reply(http);
+      echoed(call, values, reply);
       std::vector<std::string> parts;
       for (const auto& part : spec_->parts_) {
         std::optional<std::string> written;
@@ -1429,9 +1437,11 @@ public:
       if (placed.type_ == atl::OrderType::LIMIT && placed.price_) {
         values.text_[Name::PRICE] = placed.price_->str();
       }
+      values.text_[Name::QUANTITY] = placed.quantity_.str();
       const auto& call = chosen(spec_->cancel_, values);
       const auto http = write(call, values);
       const Reply reply(http);
+      echoed(call, values, reply);
       for (const auto& word : call.response_) {
         const auto written = reply.root() == nullptr ? std::nullopt : text(call, reply.root(), word.word_);
         if (!written || written->empty()) {
@@ -1441,6 +1451,36 @@ public:
       return true;
     });
     return done ? std::nullopt : std::optional<atl::BrokerError>(std::move(done.error()));
+  }
+
+  /** Fails when the reply does not repeat what was sent: the outcome is then unknown. */
+  void echoed(const Call& call, const Values& values, const Reply& reply) const {
+    for (const auto& echo : call.echo_) {
+      std::optional<std::string> sent;
+      for (const auto& field : call.request_) {
+        const auto* one = field.name_ == echo.field_ ? pick(field.value_, env_, values.side_, values.type_) : nullptr;
+        if (one != nullptr) {
+          sent = render(*one, values, field.name_, false);
+        }
+      }
+      const json::value* value = nullptr;
+      const auto found = find(reply.root(), echo.path_, value);
+      bool same = !sent && (!echo.absent_ || found == Found::ABSENT);
+      if (sent && found == Found::VALUE) {
+        const auto written = text_of(*value);
+        same = written == sent;
+        try {
+          const auto number = number_of(*value);
+          same = same || (number && atl::decimal_normalized(*number) == atl::Decimal64::parse(*sent));
+        } catch (const std::exception&) {
+        }
+      }
+      if (!same) {
+        auto error = unknown(call.name_ + ": the reply's " + echo.path_ + " is not what was sent; read it back");
+        error.broker_code_ = "mismatched_reply";
+        throw Failure{std::move(error)};
+      }
+    }
   }
 
   atl::Result<std::vector<atl::OrderSnapshot>> working_orders() {

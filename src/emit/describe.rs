@@ -300,6 +300,13 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     for p in &c.unknown {
         o.line(&format!("{at}.unknown_.push_back({});", pred(spec, p)));
     }
+    for (path, field, absent, _) in &c.echo {
+        o.line(&format!(
+            "{at}.echo_.push_back({{{}, {}, {absent}}});",
+            lit(path),
+            lit(field)
+        ));
+    }
 }
 
 /// The path of a listing's rows: what every word's path starts with, its last part aside.

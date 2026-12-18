@@ -190,6 +190,19 @@ fn generated_headers() {
     jwt = edit(&jwt, "body = \"empty\"", "body = \"any\"");
     jwt.push_str("\n[signing]\nscheme = \"jwt-hs512\"\nkey = \"{login.secret}\"\naccess = \"{login.key}\"\n");
     generate(&out, "jwt", &jwt, &[]);
+    // Replies checked against the request.
+    let mut strict = edit(&forms, "name = \"forms\"", "name = \"strict\"");
+    strict = edit(
+        &strict,
+        "response = { id = \"order_id\" }\n",
+        "response = { id = \"order_id\" }\necho = { code = \"code\", qty = \"qty\", price = \"price\", venue = \"venue or absent\" }\n",
+    );
+    strict = edit(
+        &strict,
+        "request = { id = \"{order_id}\" }\nok = { status = 204, body = \"empty\" }\n",
+        "request = { id = \"{order_id}\", left = \"{quantity}\" }\necho = { id = \"id\" }\n",
+    );
+    generate(&out, "strict", &strict, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),
         "buying_power",

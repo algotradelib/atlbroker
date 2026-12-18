@@ -8,6 +8,7 @@
 #include <omitted.hpp>
 #include <sample.hpp>
 #include <sideless.hpp>
+#include <strict.hpp>
 #include <variant.hpp>
 
 #include <algotradelib/runner>
@@ -1029,6 +1030,13 @@ struct EdSign {
   using Request = edsign::engine::Request;
 };
 
+struct Strict {
+  using Client = strict::Client;
+  using Operations = strict::Operations;
+  using Config = strict::Config;
+  using Request = strict::engine::Request;
+};
+
 struct Jwt {
   using Client = jwt::Client;
   using Operations = jwt::Operations;
@@ -1241,4 +1249,25 @@ TEST_CASE("a code is cut from the message text", "[forms]") {
   CHECK(declined.error().broker_code_ == "E1");
   CHECK(outcome(declined) == SendOutcome::REJECTED);
   CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+}
+
+TEST_CASE("a reply repeats the order sent and a cancel sends the placed quantity", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  script->add(200, R"({"id":"A1","code":"AAPL","qty":"10.0","price":101.50})");
+  script->add(200, R"({"id":"A2","code":"AAPL","qty":"10","price":"101.5","venue":"X"})");
+  script->add(200, R"({"id":"A3","code":"MSFT","qty":"10","price":"101.5"})");
+  script->add(200, R"({"id":"A9"})");
+  script->add(200, R"({"id":"A1"})");
+  REQUIRE(client->place(buy()));
+  const auto venue = client->place(buy());
+  REQUIRE(!venue);
+  CHECK(venue.error().broker_code_ == "mismatched_reply");
+  CHECK(outcome(venue) == SendOutcome::INDETERMINATE);
+  CHECK(!client->place(buy()));
+  CHECK(!client->cancel("A1"));
+  CHECK(client->cancel("A1"));
+  CHECK(script->sent_.back().target_.find("left=10") != std::string::npos);
 }

@@ -34,6 +34,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `ok` | the replies that are a success, in place of `[response]`'s; for cancel, `body = "empty"` takes a reply with no body and `body = "any"` any reply |
 | `refused` | place and cancel: the replies that prove a refusal |
 | `unknown` | place and cancel: replies whose outcome is unknown, before any refusal ([Refusals](replies.md#refusals)) |
+| `echo` | place and cancel: reply paths and the request fields they repeat, `{ origQty = "quantity" }`; a field not sent is not compared, and with `"FIELD or absent"` the reply must then lack it; a reply that differs, as text or as a number, leaves the outcome unknown |
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
 | `no_match` | quote, instrument and buying power: what a [row pick](replies.md#paths) with no row reads as: `fail`, `not_listed` (instrument, reached and refused as `instrument_not_listed`) or `zero` (buying power, zero in the asked currency); required with a pick |
@@ -117,7 +118,7 @@ A call has these values:
 | `{before FORMAT}` | bars: the newest bar asked for | when the latest bars are asked for |
 | `{currency}` | buying_power | never |
 | `{side}`, `{order_type}`, `{time_in_force}`, `{venue}` | place, cancel | never, but `{venue?}` leaves an unspecified venue out |
-| `{quantity}` | place | never |
+| `{quantity}` | place; cancel: the placed quantity | never |
 | `{confirm_high_value}` | place: `true` where the order confirms a high value; a JSON body sends it as a boolean | when not confirmed |
 | `{price}` | place, cancel | for a market order |
 | `{order_id}`, `{branch}` | cancel: the parts of the order's reference | never |
@@ -125,7 +126,7 @@ A call has these values:
 
 A placeholder a call does not have is refused, and so is one that may be absent and says nothing for it.
 A request field written as a list is sent once for each template, `"states[]" = ["wait", "watch"]`; a query key keeps its brackets.
-A cancel sends no quantity: it cancels the whole remainder, and states it as the broker's document does.
+A cancel is for the whole remainder; where the document asks for a quantity with it, `{quantity}` sends the placed one.
 
 Place sends `{quantity}` in every order it can send, and `{price}` in every limit order: in each environment and side, for each order type its tables have there, with every optional value absent.
 Cancel sends every part of the order's reference ([Replies](replies.md#order-references)) in the same way.

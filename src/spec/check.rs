@@ -83,6 +83,16 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
                 environment(spec, case.env, case.span, &mut err);
             }
         }
+        for (_, field, _, span) in &call.echo {
+            if !call.request.iter().any(|f| &f.name == field) {
+                err(
+                    Code::UnknownName,
+                    format!("an echo repeats a request field, and `request` has no `{field}`"),
+                    *span,
+                    "no such field",
+                );
+            }
+        }
         for case in &call.path.cases {
             environment(spec, case.env, case.span, &mut err);
             for piece in &case.value {
@@ -148,7 +158,8 @@ fn binds(spec: &Spec, name: &Name, op: Option<Op>, headers: bool) -> bool {
         Interval | Count | Before | Adjusted => op == Op::Bars,
         Currency => op == Op::BuyingPower,
         Side | OrderType | TimeInForce | Venue | Price => op.is_order(),
-        Quantity | ConfirmHighValue => op == Op::Place,
+        Quantity => op.is_order(),
+        ConfirmHighValue => op == Op::Place,
         OrderId => op == Op::Cancel,
         Branch => op == Op::Cancel && spec.reference.parts.contains(&"branch"),
         From | To => op == Op::OrderHistory,
@@ -160,13 +171,9 @@ fn placeholders(spec: &Spec, op: Option<Op>, call: &str, t: &Template, err: &mut
     let headers = call == "every call";
     for ph in t.placeholders() {
         if !binds(spec, &ph.name, op, headers) {
-            let why = match ph.name {
-                Name::Quantity if op == Some(Op::Cancel) => ": a cancel is for the whole remainder, never a quantity",
-                _ => "",
-            };
             err(
                 Code::UnboundPlaceholder,
-                format!("{call} has no value for `{{{}}}`{why}", ph.text),
+                format!("{call} has no value for `{{{}}}`", ph.text),
                 ph.span,
                 "not bound here",
             );
@@ -772,7 +779,7 @@ mod tests {
         assert_eq!(
             codes(&sample_with(
                 "request = { code = \"{symbol}\" }",
-                "request = { code = \"{quantity}\" }"
+                "request = { code = \"{order_id}\" }"
             )),
             [Code::UnboundPlaceholder]
         );
