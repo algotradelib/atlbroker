@@ -330,12 +330,26 @@ impl Reader<'_> {
         out
     }
 
-    /// A default of the option's type, as JSON text.
+    /// A default of the option's type, as JSON text; a number is finite.
     fn option_value(&mut self, node: &Node, ty: OptType, what: &str) -> Option<String> {
         let text = match (&node.kind, ty) {
             (Kind::Str(s), OptType::String) => crate::diag::json_string(s),
             (Kind::Int(i), OptType::Integer | OptType::Number) => i.to_string(),
-            (Kind::Float, OptType::Number) => self.source[node.span.start..node.span.end].replace('_', ""),
+            (Kind::Float, OptType::Number) => {
+                let text = self.source[node.span.start..node.span.end].replace('_', "");
+                match text.parse::<f64>() {
+                    Ok(n) if n.is_finite() => n.to_string(),
+                    _ => {
+                        self.error(
+                            Code::BadValue,
+                            format!("{what} is a finite number, not `{text}`"),
+                            node.span,
+                            "here",
+                        );
+                        return None;
+                    }
+                }
+            }
             (Kind::Bool(b), OptType::Boolean) => b.to_string(),
             _ => {
                 self.error(
@@ -538,6 +552,10 @@ mod tests {
             codes(&sample_with(opt, "account = { type = \"integer\", default = \"1\" }")),
             [Code::WrongType]
         );
+        for bad in ["inf", "-inf", "nan"] {
+            let text = sample_with("default = +1.5", &format!("default = {bad}"));
+            assert_eq!(codes(&text), [Code::BadValue], "{bad}");
+        }
         assert!(
             codes(&sample_with(
                 opt,

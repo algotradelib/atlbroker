@@ -18,6 +18,7 @@ account_number = { prompt = "Account number: " }
 
 [options]
 account = { type = "string", required = true }
+limit = { type = "number", default = +1.5 }
 
 [hosts]
 rest = { real = "https://api.sample.test", demo = "https://paper.sample.test" }

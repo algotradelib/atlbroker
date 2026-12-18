@@ -59,7 +59,7 @@ account = { type = "string", required = true }
 ```
 
 `type` is required: `string`, `integer`, `number` or `boolean`.
-`required` is `false` by default, `default` is a value of the type, and a string option may list its `choices`.
+`required` is `false` by default, `default` is a value of the type, a finite one for a number, and a string option may list its `choices`.
 A call sends one as `{option.NAME}`.
 
 ## `[hosts]`

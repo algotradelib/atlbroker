@@ -169,7 +169,8 @@ fn the_sample_checks_and_informs() {
     assert_eq!(run(&["check", sample]), (0, String::new(), String::new()));
     let (status, info, err) = run(&["info", sample]);
     assert_eq!((status, err.as_str()), (0, ""));
-    assert!(info.starts_with("{\"atlbroker\":") && info.ends_with("}\n"), "{info}");
+    let info: serde_json::Value = serde_json::from_str(&info).expect("info is JSON");
+    assert_eq!(info["options"][1]["default"], 1.5);
 }
 
 #[test]
