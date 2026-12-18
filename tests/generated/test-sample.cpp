@@ -1296,3 +1296,16 @@ TEST_CASE("a throttled reply states its wait in a header or by its rule", "[form
   REQUIRE(!result);
   CHECK(result.error().retry_after_ == std::chrono::seconds(30));
 }
+
+TEST_CASE("a host with a budget paces its requests", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  const auto start = std::chrono::steady_clock::now();
+  for (int index = 0; index < 3; ++index) {
+    script->add(200, R"({"data":[{"code":"XAAPL","last":"1"}]})");
+    REQUIRE(client->quote(us("AAPL")));
+  }
+  CHECK(std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(90));
+}

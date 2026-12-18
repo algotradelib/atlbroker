@@ -50,6 +50,7 @@ pub fn generate(spec: &Spec, options: &Options) -> String {
         "stdexcept",
         "string",
         "string_view",
+        "thread",
         "utility",
         "vector",
     ] {

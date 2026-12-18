@@ -330,6 +330,8 @@ struct Signing {
 struct Host {
   std::string name_;
   Varied<std::string> urls_;
+  /** @brief The requests it takes, paced before sending; none for no pacing. */
+  std::optional<atl::network::RateLimitBudget> budget_;
 };
 
 /** @brief A broker's codes for one field, and their words. */
@@ -1993,6 +1995,22 @@ private:
     return std::nullopt;
   }
 
+  /** Waits until the call's host, where it has a budget, admits a request of the class. */
+  void pace(const Call& call, atl::network::RateLimitGroup group) {
+    for (const auto& host : spec_->hosts_) {
+      if (host.name_ != call.host_ || !host.budget_) {
+        continue;
+      }
+      auto& pacer = pacers_[host.name_];
+      if (!pacer) {
+        pacer = std::make_unique<atl::network::RateLimitController>(*host.budget_);
+      }
+      while (!pacer->acquire(group)) {
+        std::this_thread::sleep_for(std::max(pacer->delay_until(group), decltype(pacer->delay_until(group))(1)));
+      }
+    }
+  }
+
   atl::network::HttpResponse dispatch(const Request& request, bool order) {
     try {
       return transport_(request);
@@ -2019,7 +2037,9 @@ private:
       return Failure{std::move(error)};
     };
     try {
-      const auto http = transport_(build(call, {}, {}));
+      const auto request = build(call, {}, {});
+      pace(call, atl::network::RateLimitGroup::AUTH);
+      const auto http = transport_(request);
       const Reply reply(http);
       const bool two = reply.status() >= 200 && reply.status() <= 299;
       if (!two || (call.ok_ && !holds(*call.ok_, reply))) {
@@ -2067,7 +2087,9 @@ private:
     build(call, values, extra, true);
     ensure_token();
     current_ = values;
-    auto http = dispatch(build(call, values, extra), false);
+    const auto request = build(call, values, extra);
+    pace(call, atl::network::RateLimitGroup::REFERENCE);
+    auto http = dispatch(request, false);
     const Reply reply(http);
     if (!success(call, reply)) {
       throw Failure{failed(call, reply, false)};
@@ -2081,6 +2103,7 @@ private:
     ensure_token();
     current_ = values;
     const auto request = build(call, values, {});
+    pace(call, atl::network::RateLimitGroup::TRADING);
     auto http = dispatch(request, true);
     const Reply reply(http);
     // A success with a body condition needs no JSON reply.
@@ -2570,6 +2593,7 @@ private:
   Clock now_;
   std::optional<std::string> token_;
   std::optional<std::chrono::system_clock::time_point> expires_;
+  std::map<std::string, std::unique_ptr<atl::network::RateLimitController>> pacers_;
   /** @brief The values of the call last sent, which row picks read. */
   Values current_;
 };

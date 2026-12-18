@@ -40,8 +40,11 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
             .iter()
             .map(|(env, url)| format!("{{{}, \"\", {}, \"\"}}", lit(env.unwrap_or("")), lit(url)))
             .collect();
+        let budget = h.budget.map_or("std::nullopt".to_string(), |[rate, burst, reserve]| {
+            format!("atl::network::RateLimitBudget{{{burst}, {rate}, {reserve}}}")
+        });
         o.line(&format!(
-            "s.hosts_.push_back({{{}, {{{}}}}});",
+            "s.hosts_.push_back({{{}, {{{}}}, {budget}}});",
             lit(&h.name),
             urls.join(", ")
         ));

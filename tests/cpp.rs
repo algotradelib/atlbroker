@@ -207,6 +207,11 @@ fn generated_headers() {
         "retry_after = \"headers.Retry-After\"",
         "retry_at = \"headers.X-RateLimit-Reset\"",
     );
+    strict = edit(
+        &strict,
+        "demo = \"https://demo.forms.test\" }",
+        "demo = \"https://demo.forms.test\", budget = { per_second = 20, burst = 1, reserve = 0 } }",
+    );
     generate(&out, "strict", &strict, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),

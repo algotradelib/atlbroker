@@ -76,6 +76,8 @@ pub struct Host {
     pub name: String,
     pub span: Span,
     pub urls: Vec<(Option<&'static str>, String)>,
+    /// `budget = { per_second, burst, reserve }`.
+    pub budget: Option<[i64; 3]>,
 }
 
 pub const ENVIRONMENTS: &[&str] = &["real", "demo"];
@@ -403,6 +405,34 @@ impl Reader<'_> {
         }
     }
 
+    /// A host's request budget: each a whole number, the rate and the burst at least 1, the reserve below the burst.
+    fn budget(&mut self, node: &Node) -> Option<[i64; 3]> {
+        let entries = self.table(node, "a host's budget", &["per_second", "burst", "reserve"])?;
+        let mut out = [0, 0, 0];
+        for e in entries {
+            let at = ["per_second", "burst", "reserve"].iter().position(|k| *k == e.key)?;
+            match e.value.kind {
+                Kind::Int(n) if n >= 0 => out[at] = n,
+                _ => self.error(
+                    Code::BadValue,
+                    "a budget's values are whole numbers",
+                    e.value.span,
+                    "here",
+                ),
+            }
+        }
+        if out[0] < 1 || out[1] < 1 || out[2] >= out[1] {
+            self.error(
+                Code::BadValue,
+                "a budget has per_second and burst of at least 1, and a reserve below the burst",
+                node.span,
+                "here",
+            );
+            return None;
+        }
+        Some(out)
+    }
+
     pub(super) fn hosts(&mut self, entry: Option<&Entry>, anchor: Span) -> (Vec<Host>, Vec<&'static str>) {
         let mut hosts = vec![];
         let Some(entry) = entry else {
@@ -418,6 +448,7 @@ impl Reader<'_> {
                 name: e.key.clone(),
                 span: e.key_span,
                 urls: vec![],
+                budget: None,
             };
             match &e.value.kind {
                 Kind::Str(url) => {
@@ -426,6 +457,10 @@ impl Reader<'_> {
                 }
                 Kind::Table(by_env) => {
                     for env in by_env {
+                        if env.key == "budget" {
+                            host.budget = self.budget(&env.value);
+                            continue;
+                        }
                         let Some(name) = ENVIRONMENTS.iter().find(|n| **n == env.key) else {
                             self.error(
                                 Code::UnknownKey,
