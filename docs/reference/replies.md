@@ -75,7 +75,7 @@ A listed order's status is read only so: a listing refuses nothing, and a refusa
 A listed order carries:
 
 - its reference, symbol, side and quantity, without which the listing is incomplete;
-- its order type, `limit` or `market`, and its time in force, as their tables give them, otherwise unknown;
+- its order type and its time in force, as their tables give them, otherwise unknown;
 - an unknown session, which the format does not read;
 - its status, unknown for a code its table does not hold; `expired` reads as canceled;
 - its filled quantity, `filled` or `quantity` less `remaining`, otherwise zero;

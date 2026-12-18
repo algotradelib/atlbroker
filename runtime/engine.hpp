@@ -781,6 +781,38 @@ inline std::string word_of(atl::TimeInForce lasts) {
   return "";
 }
 
+inline atl::OrderType type_of(std::string_view word) {
+  using Type = atl::OrderType;
+  for (
+    const auto type :
+    {Type::LIMIT, Type::MARKET, Type::CONDITIONAL_LIMIT, Type::BEST_LIMIT, Type::PRIMARY_LIMIT, Type::MID_PRICE,
+      Type::STOP_LIMIT}
+  ) {
+    if (word_of(type) == word) {
+      return type;
+    }
+  }
+  return Type::UNKNOWN;
+}
+
+inline atl::TimeInForce lasting_of(std::string_view word) {
+  using Lasts = atl::TimeInForce;
+  for (const auto lasts : {Lasts::DAY, Lasts::IMMEDIATE_OR_CANCEL, Lasts::FILL_OR_KILL, Lasts::GOOD_TILL_CANCELLED}) {
+    if (word_of(lasts) == word) {
+      return lasts;
+    }
+  }
+  return Lasts::UNKNOWN;
+}
+
+/** @brief The value a part of a reference fills. */
+inline Name part_name(std::string_view part) {
+  if (part == "order_id") {
+    return Name::ORDER_ID;
+  }
+  return part == "branch" ? Name::BRANCH : Name::SYMBOL;
+}
+
 inline atl::OrderStatus status_of(std::string_view word) {
   if (word == "open") {
     return atl::OrderStatus::PENDING;
@@ -1022,12 +1054,7 @@ public:
       const auto parts = split(reference);
       for (std::size_t index = 0; index < parts.size(); ++index) {
         const auto& part = spec_->parts_[index];
-        values.text_
-          [part == "order_id" ?
-              Name::ORDER_ID :
-              part == "branch" ?
-              Name::BRANCH :
-              Name::SYMBOL] = parts[index];
+        values.text_[part_name(part)] = parts[index];
       }
       if (placed.type_ == atl::OrderType::LIMIT && placed.price_) {
         values.text_[Name::PRICE] = placed.price_->str();
@@ -1683,22 +1710,9 @@ private:
           throw Failure{atl::adapter::incomplete_listing(call.name_ + " listed an order of an unknown side")};
         }
         order.side_ = *side == "buy" ? atl::OrderSide::BUY : atl::OrderSide::SELL;
-        const auto type = word(call, row, "order_type").value_or("");
-        order.type_ = type == "limit" ?
-          atl::OrderType::LIMIT :
-          type == "market" ?
-          atl::OrderType::MARKET :
-          atl::OrderType::UNKNOWN;
-        const auto lasts = word(call, row, "time_in_force").value_or("");
-        order.time_in_force_ = lasts == "day" ?
-          atl::TimeInForce::DAY :
-          lasts == "ioc" ?
-          atl::TimeInForce::IMMEDIATE_OR_CANCEL :
-          lasts == "fok" ?
-          atl::TimeInForce::FILL_OR_KILL :
-          lasts == "gtc" ?
-          atl::TimeInForce::GOOD_TILL_CANCELLED :
-          atl::TimeInForce::UNKNOWN;
+        order.type_ = type_of(word(call, row, "order_type").value_or(""));
+        order.time_in_force_ = lasting_of(word(call, row, "time_in_force").value_or(""));
+        order.session_ = atl::OrderSession::UNKNOWN;
         order.status_ = status_of(word(call, row, "status").value_or(""));
         order.quantity_ = required(call, &row, "quantity");
         order.price_ = number(call, &row, "price");
