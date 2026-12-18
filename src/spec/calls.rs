@@ -119,6 +119,8 @@ pub struct Call {
     pub rows_optional: bool,
     /// Order history: the most dates one request covers.
     pub max_days: Option<i64>,
+    /// Bars: the most one request asks for without `page_through_`.
+    pub max_count: Option<i64>,
     /// The two listings: a status from the first rule that holds.
     pub status: Vec<StatusRule>,
     /// `signed = false`: a public call, never signed.
@@ -212,7 +214,7 @@ impl Reader<'_> {
             known.push("status");
         }
         if op == Some(Op::Bars) {
-            known.extend(["stamp", "in_progress", "adjusted", "order"]);
+            known.extend(["stamp", "in_progress", "adjusted", "order", "max_count"]);
         }
         // A table named by an interval, an environment or `today` is a case: the call with its keys in place.
         let (cases, rest): (Vec<&Entry>, Vec<&Entry>) = entry
@@ -255,6 +257,7 @@ impl Reader<'_> {
             unique: None,
             rows_optional: false,
             max_days: None,
+            max_count: None,
             status: vec![],
             unsigned: false,
             unknown: vec![],
@@ -491,11 +494,12 @@ impl Reader<'_> {
                     ),
                     None => {}
                 },
-                "max_days" => match e.value.kind {
-                    Kind::Int(n) if n >= 1 => call.max_days = Some(n),
+                "max_days" | "max_count" => match e.value.kind {
+                    Kind::Int(n) if n >= 1 && e.key == "max_days" => call.max_days = Some(n),
+                    Kind::Int(n) if n >= 1 => call.max_count = Some(n),
                     _ => self.error(
                         Code::BadValue,
-                        "`max_days` is a number of days, at least 1",
+                        format!("{what} is a whole number, at least 1"),
                         e.value.span,
                         "here",
                     ),

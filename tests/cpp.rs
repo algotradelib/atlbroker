@@ -188,6 +188,11 @@ fn generated_headers() {
     let mut jwt = edit(&keyed, "name = \"forms\"", "name = \"jwt\"");
     jwt = edit(&jwt, "[quote]\n", "[quote]\nsigned = false\n");
     jwt = edit(&jwt, "body = \"empty\"", "body = \"any\"");
+    jwt = edit(
+        &jwt,
+        "carry = { until = \"last.t\" }\n",
+        "carry = { until = \"next\" }\nends = \"partial\"\nalways = true\n",
+    );
     jwt.push_str("\n[signing]\nscheme = \"jwt-hs512\"\nkey = \"{login.secret}\"\naccess = \"{login.key}\"\n");
     generate(&out, "jwt", &jwt, &[]);
     // Replies checked against the request.
@@ -238,6 +243,18 @@ fn generated_headers() {
         "qty = \"quantity or filled\", done = \"filled\", left = \"remaining\", cx = \"status\", hm = \"time HHmmss\" }\nkeep = { st = \"done\" }\nrows = \"optional\"\nmax_days = 1\nstatus = [{ cx = \"X\", is = \"cancel rejected\" }, { read = \"cx\" }, { compare = \"filled > 0, remaining = 0\", is = \"filled\" }, { compare = \"filled > 0\", is = \"partially filled\" }, { is = \"open\" }]\n",
     );
     strict = edit(&strict, "[values]\n", "[values]\ncx = { C = \"canceled\" }\n");
+    strict = edit(
+        &strict,
+        "carry = { until = \"last.t\" }\n",
+        "before = \"oldest - 1ms\"\npage_size = 3\n",
+    );
+    strict = edit(&strict, "order = \"newest first\"\n", "max_count = 5\n");
+    strict = edit(&strict, "paging = \"back\"\n", "paging = \"pages\"\n");
+    strict = edit(
+        &strict,
+        "[paging.back]\n",
+        "[paging.pages]\nrequest = { page = { first = \"1\", next = \"+1\" } }\npage_size = 6\n\n[paging.back]\n",
+    );
     generate(&out, "strict", &strict, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),
@@ -269,6 +286,11 @@ fn generated_headers() {
         &omitted,
         "tif = \"{time_in_force}\"",
         "tif = \"{time_in_force}{option.memo?}\"",
+    );
+    let omitted = edit(
+        &omitted,
+        "last = { \"headers.cont-yn\" = [\"N\"] }\nabsent = \"last\"\n",
+        "last = \"other\"\n",
     );
     generate(&out, "omitted", &omitted, &[]);
     let mut sideless = edit(&sample, "name = \"sample\"", "name = \"sideless\"");

@@ -274,6 +274,17 @@ struct Paging {
   std::vector<Carry> carry_;
   std::size_t full_page_{0};
   int max_pages_{100};
+  /** @brief Any value but `more_`'s, or none, ends the listing. */
+  bool last_other_{false};
+  /** @brief A page of fewer rows is the last; 0 for none. */
+  std::size_t page_size_{0};
+  /** @brief Bars: the next page is before the page's oldest row plus this many milliseconds, ending at its day. */
+  std::optional<long long> back_;
+  bool same_day_{false};
+  /** @brief Bars page without `page_through_`. */
+  bool always_{false};
+  /** @brief Where the next page cannot be asked for, the bars so far, with the last cursor. */
+  bool partial_{false};
 };
 
 /** @brief What a call reads when a row pick finds no row. */
@@ -330,6 +341,8 @@ struct Call {
   bool rows_optional_{false};
   /** @brief Order history: the most dates one request covers; 0 for no limit. */
   int max_days_{0};
+  /** @brief Bars: the most one request asks for without `page_through_`; 0 for no limit. */
+  int max_count_{0};
   /** @brief A listed order's status from the first rule that holds: a status, or a field's word. */
   struct StatusRule {
     Pred when_;
@@ -1232,6 +1245,8 @@ struct Values {
   std::string side_;
   std::string type_;
   std::optional<std::chrono::system_clock::time_point> before_;
+  /** @brief Bars: whether the query pages through; none for other listings. */
+  std::optional<bool> through_;
   std::optional<atl::Date> from_;
   std::optional<atl::Date> to_;
 };
@@ -1296,6 +1311,7 @@ public:
       values.text_[Name::COUNT] = std::to_string(query.count_);
       values.text_[Name::ADJUSTED] = query.adjusted_ ? "adjusted" : "unadjusted";
       values.before_ = query.before_;
+      values.through_ = query.page_through_;
       values.left_ = query.count_;
       const auto& call = chosen(spec_->bars_, values);
       atl::BarSeries out;
@@ -1308,7 +1324,10 @@ public:
       const auto length = atl::bar_interval_length(query.interval_).value_or(std::chrono::hours(24));
       std::optional<std::chrono::system_clock::time_point> older;
       std::optional<std::string> currency;
-      listing(call, values, [&](const json::value& row) {
+      if (call.max_count_ > 0 && query.count_ > call.max_count_ && !query.page_through_) {
+        refuse("invalid_count", spec_->name_ + " gives at most " + std::to_string(call.max_count_) + " bars a request");
+      }
+      const auto cursor = listing(call, values, [&](const json::value& row) {
         same_symbol(call, &row, query.instrument_.symbol_);
         if (find_word(call, "currency") != nullptr) {
           // A series has one currency: its first row's.
@@ -1363,6 +1382,9 @@ public:
       }
       if (currency) {
         out.currency_ = atl::Currency(*currency);
+      }
+      if (call.paging_ && call.paging_->partial_) {
+        out.next_cursor_ = cursor;
       }
       out.received_at_ = now_();
       return out;
@@ -2610,21 +2632,28 @@ private:
     });
   }
 
-  /** Reads every page of a listing, each row to `take`, until it ends or `take` says it has enough. */
+  /**
+   * Reads every page of a listing, each row to `take`, until it ends or `take` says it has enough.
+   * @return The last cursor carried, where a partial listing stopped short.
+   */
   template <class Take>
-  void listing(const Call& call, const Values& values, Take take) {
+  std::optional<std::string> listing(const Call& call, const Values& values, Take take) {
+    std::optional<std::chrono::system_clock::time_point> back = values.before_;
     const auto incomplete = [&](const std::string& why) {
       return Failure{atl::adapter::incomplete_listing(call.name_ + " is incomplete: " + why)};
     };
     std::vector<std::pair<std::string, std::string>> carried;
     std::vector<std::vector<std::pair<std::string, std::string>>> sent;
     std::vector<std::string> seen;
+    std::optional<std::string> cursor;
     const auto* paging = call.paging_ ? &*call.paging_ : nullptr;
     for (int page = 0;; ++page) {
       std::vector<std::pair<std::string, std::string>> extra;
       if (paging != nullptr) {
         for (const auto& field : paging->request_) {
-          if (page > 0) {
+          if (page > 0 && field.next_ == "+1") {
+            extra.emplace_back(field.field_, std::to_string(std::stoll(field.first_.value_or("0")) + page));
+          } else if (page > 0) {
             extra.emplace_back(field.field_, field.next_);
           } else if (field.first_) {
             extra.emplace_back(field.field_, *field.first_);
@@ -2632,7 +2661,9 @@ private:
         }
       }
       extra.insert(extra.end(), carried.begin(), carried.end());
-      const auto http = read(call, values, extra);
+      Values sending = values;
+      sending.before_ = back;
+      const auto http = read(call, sending, extra);
       const Reply reply(http);
       const json::value* rows = nullptr;
       const auto found = find(reply.root(), call.rows_, rows);
@@ -2646,10 +2677,17 @@ private:
         throw incomplete("a full page may have left rows out");
       }
       bool enough = false;
+      std::size_t taken = 0;
+      std::optional<std::chrono::system_clock::time_point> oldest;
       for (const auto& row : items) {
+        if (paging != nullptr && paging->back_) {
+          const auto at = when(call, &row);
+          oldest = at && (!oldest || *at < *oldest) ? at : oldest;
+        }
         if ((call.skip_ && row_holds(*call.skip_, row)) || (call.keep_ && !row_holds(*call.keep_, row))) {
           continue;
         }
+        ++taken;
         if (!call.unique_.empty()) {
           const auto key = text(call, &row, call.unique_).value_or("");
           if (std::find(seen.begin(), seen.end(), key) != seen.end()) {
@@ -2659,11 +2697,15 @@ private:
         }
         enough = take(row) || enough;
       }
-      if (enough || paging == nullptr) {
-        return;
+      const bool asked = !values.through_ || *values.through_ || paging == nullptr || paging->always_;
+      if (
+        enough || paging == nullptr || !asked || (paging->page_size_ > 0 && items.size() < paging->page_size_) ||
+        (paging->partial_ && taken == 0)
+      ) {
+        return cursor;
       }
       std::vector<std::pair<std::string, std::string>> next;
-      bool cursor = !paging->carry_.empty();
+      bool complete = !paging->carry_.empty();
       for (const auto& carry : paging->carry_) {
         const json::value* last = nullptr;
         const bool row = carry.from_.rfind("last.", 0) == 0;
@@ -2674,13 +2716,16 @@ private:
         if (got && !got->empty()) {
           next.emplace_back(carry.field_, std::move(*got));
         } else {
-          cursor = false;
+          complete = false;
         }
+      }
+      if (!next.empty()) {
+        cursor = next.front().second;
       }
       if (paging->more_) {
         if (reply.absent(paging->more_->path_)) {
-          if (paging->absent_last_) {
-            return;
+          if (paging->absent_last_ || paging->last_other_) {
+            return cursor;
           }
           throw incomplete("the page flag is missing");
         }
@@ -2691,22 +2736,48 @@ private:
         const auto in = [&](const std::optional<Flag>& listed) {
           return listed && std::find(listed->values_.begin(), listed->values_.end(), *flag) != listed->values_.end();
         };
-        if (in(paging->last_)) {
-          return;
+        if (in(paging->last_) || (paging->last_other_ && !in(paging->more_))) {
+          return cursor;
         }
         if (!in(paging->more_)) {
           throw incomplete("the page flag says `" + *flag + "`");
         }
-        if (!cursor) {
+        if (!complete) {
           throw incomplete("another page follows, but the reply gives no cursor for it");
         }
-      } else if (next.empty()) {
-        return;
+      } else if (
+        next.empty() && !paging->back_ &&
+        std::none_of(paging->request_.begin(), paging->request_.end(), [](const PageField& field) {
+          return field.next_ == "+1";
+        })
+      ) {
+        return cursor;
       }
-      if (std::find(sent.begin(), sent.end(), next) != sent.end() || next == carried) {
+      if (paging->partial_ && !complete) {
+        return cursor;
+      }
+      if (paging->back_) {
+        if (!oldest) {
+          return cursor;
+        }
+        const auto before = *oldest + std::chrono::milliseconds(*paging->back_);
+        if (paging->same_day_ && !(local_date(before, offset(before)) == local_date(*oldest, offset(*oldest)))) {
+          return cursor;
+        }
+        if (back && before >= *back) {
+          throw incomplete("the bars do not go back");
+        }
+        back = before;
+      } else if (!next.empty() && (std::find(sent.begin(), sent.end(), next) != sent.end() || next == carried)) {
+        if (paging->partial_) {
+          return cursor;
+        }
         throw incomplete("the cursor repeats");
       }
       if (page + 1 >= paging->max_pages_) {
+        if (paging->partial_) {
+          return cursor;
+        }
         throw incomplete("it stopped at " + std::to_string(paging->max_pages_) + " pages with more offered");
       }
       sent.push_back(carried);

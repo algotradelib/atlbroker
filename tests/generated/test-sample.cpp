@@ -910,6 +910,7 @@ TEST_CASE("a count is what is still wanted with its offset and cap and a bound f
   query.instrument_ = us("AAPL");
   query.interval_ = atl::BarInterval::ONE_MINUTE;
   query.count_ = 3;
+  query.page_through_ = true;
   const auto series = client->bars(query);
   REQUIRE(series);
   CHECK(series.value().bars_.size() == 3);
@@ -1461,4 +1462,86 @@ TEST_CASE("a listed order's status comes from the first rule that holds", "[form
   CHECK(history.value().orders_[2].status_ == Status::FILLED);
   CHECK(history.value().orders_[3].status_ == Status::PARTIAL_FILLED);
   CHECK(history.value().orders_[4].status_ == Status::PENDING);
+}
+
+TEST_CASE("bars go back from the oldest row only when asked and keep the newest", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(script->now_.time_since_epoch()).count();
+  const auto rows = [&](std::initializer_list<int> minutes) {
+    std::string out = R"({"rows":[)";
+    for (const int minute : minutes) {
+      out += (out.back() == '[' ? "" : ",") + std::string(R"({"t":)") + std::to_string(at - minute * 60000) +
+        R"(,"s":"AAPL","o":"1","h":"2","l":"1","c":"2","v":"5","cur":"USD"})";
+    }
+    return out + "]}";
+  };
+  script->add(200, rows({13, 12, 11}));
+  const auto one = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2));
+  REQUIRE(one);
+  REQUIRE(one.value().bars_.size() == 2);
+  CHECK(one.value().bars_[0].timestamp_ == script->now_ - std::chrono::minutes(12));
+  CHECK(script->sent_.size() == 1);
+
+  script->add(200, rows({13, 12, 11}));
+  script->add(200, rows({15, 14}));
+  auto query = bars_of(atl::BarInterval::ONE_MINUTE, 4);
+  query.page_through_ = true;
+  const auto paged = client->bars(query);
+  REQUIRE(paged);
+  REQUIRE(paged.value().bars_.size() == 4);
+  CHECK(paged.value().bars_[0].timestamp_ == script->now_ - std::chrono::minutes(14));
+  REQUIRE(script->sent_.size() == 3);
+  CHECK(script->sent_[2].target_ != script->sent_[1].target_);
+
+  CHECK(outcome(client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 6))) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(script->sent_.size() == 3);
+}
+
+TEST_CASE("pages count up to a short page or end on another flag", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  const auto listed_row = [](const char* id) {
+    return std::string(R"({"id":")") + id +
+      R"(","code":"AAPL","lbl":"BUY","ord":"00","tif":"G","qty":"5","st":"done"})";
+  };
+  std::string full;
+  for (const char* id : {"1", "2", "3", "4", "5", "6"}) {
+    full += (full.empty() ? "" : ",") + listed_row(id);
+  }
+  script->add(200, R"({"rows":[)" + full + "]}");
+  script->add(200, R"({"rows":[)" + listed_row("7") + "]}");
+  const auto day = atl::Date{2026, 3, 2};
+  const auto history = client->order_history(day, day);
+  REQUIRE(history);
+  CHECK(history.value().orders_.size() == 7);
+  REQUIRE(script->sent_.size() == 2);
+  CHECK(script->sent_[1].target_.find("page=2") != std::string::npos);
+
+  auto other = std::make_shared<Script>();
+  auto omitted = connect<Omitted>(other);
+  other->add(200, page({row("1", "AAPL")}), {{"cont-yn", "X"}});
+  const auto listed = omitted->working_orders();
+  REQUIRE(listed);
+  CHECK(listed.value().orders_.size() == 1);
+}
+
+TEST_CASE("a partial series ends at a repeated cursor and returns it", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = signed_client<Jwt>(script, "S3CRET");
+  const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(script->now_.time_since_epoch()).count();
+  const auto bar = [&](int minute) {
+    return R"({"t":)" + std::to_string(at - minute * 60000) + R"(,"o":"1","h":"2","l":"1","c":"2","v":"5"})";
+  };
+  script->add(200, R"({"next":"c1","rows":[)" + bar(11) + "," + bar(12) + "]}");
+  script->add(200, R"({"next":"c1","rows":[)" + bar(13) + "," + bar(14) + "]}");
+  const auto series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 9));
+  REQUIRE(series);
+  CHECK(series.value().bars_.size() == 4);
+  CHECK(series.value().next_cursor_ == std::optional<std::string>("c1"));
+  CHECK(script->sent_.size() == 2);
 }

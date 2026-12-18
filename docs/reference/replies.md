@@ -171,13 +171,17 @@ carry = { "headers.next-key" = "headers.next-key" }
 
 | Key | Value |
 | --- | --- |
-| `request` | fields sent on each page: `first` on the first, none when absent, and `next` on the others |
+| `request` | fields sent on each page: `first` on the first, none when absent, and `next` on the others; `next = "+1"` counts pages from `first` |
 | `more` | one reply field and the values that say another page follows |
-| `last` | the same field's values that say this page is the last; the same field only |
+| `last` | the same field's values that say this page is the last; the same field only; `"other"`, any value but `more`'s, or none |
 | `absent` | `"last"`: a reply without the `more` field is the last page |
 | `carry` | request fields and the reply fields they are sent back from, such as a cursor |
 | `full_page` | a page of this many rows makes the listing incomplete |
 | `max_pages` | the most pages a listing reads; 100 by default |
+| `page_size` | a page of fewer rows is the last |
+| `before` | bars: `"oldest - 1ms"`, the next page asks for bars before the page's oldest row less the offset, in `ms` or `s`; with `same day` at the end, the listing ends where that is another day |
+| `always` | bars: `true`, pages even when the query does not page through |
+| `ends` | `"partial"`: a cursor missing, empty or repeated, a page that adds no row, or `max_pages` ends the listing with what it has, and a series carries the last cursor |
 
 `headers.NAME` names a header, in a request or a reply.
 A field sent on a page replaces the call's own field of that name, a header whatever its case.
@@ -185,4 +189,5 @@ With `more`, only a value of `more` with what the next request needs goes on, an
 Only a missing field is absent: an object, an array, `null` or a path through a non-object makes the listing incomplete.
 Without `more`, a listing goes on while a carried field has a value and ends when none has.
 A listing that is incomplete, or stops at `max_pages` with more offered, is never read as the absence of an order.
+Bars page only where the query pages through, unless the rule says `always`; a series keeps the newest bars it read.
 A page's rows are the array where the paths of the call's words meet; a reply without it is incomplete.

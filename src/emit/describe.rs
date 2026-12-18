@@ -246,6 +246,22 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         if let Some(n) = p.max_pages {
             o.line(&format!("{at}.paging_->max_pages_ = {n};"));
         }
+        if let Some(n) = p.page_size {
+            o.line(&format!("{at}.paging_->page_size_ = {n};"));
+        }
+        if let Some((ms, same_day)) = p.back {
+            o.line(&format!("{at}.paging_->back_ = {ms};"));
+            o.line(&format!("{at}.paging_->same_day_ = {same_day};"));
+        }
+        for (flag, set) in [
+            ("last_other_", p.last_other),
+            ("always_", p.always),
+            ("partial_", p.partial),
+        ] {
+            if set {
+                o.line(&format!("{at}.paging_->{flag} = true;"));
+            }
+        }
     }
     if let Some(ok) = &c.ok {
         o.line(&format!("{at}.ok_ = {};", pred(spec, ok)));
@@ -304,6 +320,9 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     }
     if let Some(days) = c.max_days {
         o.line(&format!("{at}.max_days_ = {days};"));
+    }
+    if let Some(count) = c.max_count {
+        o.line(&format!("{at}.max_count_ = {count};"));
     }
     if let Some(interval) = &c.when.interval {
         o.line(&format!("{at}.when_interval_ = {};", lit(interval)));

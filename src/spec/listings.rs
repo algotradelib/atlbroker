@@ -37,6 +37,17 @@ pub struct Paging {
     /// A page of this many rows makes the listing incomplete.
     pub full_page: Option<i64>,
     pub max_pages: Option<i64>,
+    /// `last = "other"`: any value but `more`'s, or none, ends the listing.
+    pub last_other: bool,
+    /// A page of fewer rows is the last.
+    pub page_size: Option<i64>,
+    /// `before = "oldest - 1ms"`: the next page asks for bars before the page's oldest row, less the offset in
+    /// milliseconds; with `same day` the listing ends where that crosses into another day.
+    pub back: Option<(i64, bool)>,
+    /// `always = true`: bars page without `page_through_`.
+    pub always: bool,
+    /// `ends = "partial"`: where the next page cannot be asked for, the bars so far, with the last cursor.
+    pub partial: bool,
 }
 
 impl Reader<'_> {
@@ -47,7 +58,19 @@ impl Reader<'_> {
         let mut out = vec![];
         for e in entries {
             let path = format!("paging.{}", e.key);
-            const KEYS: &[&str] = &["request", "more", "last", "absent", "carry", "full_page", "max_pages"];
+            const KEYS: &[&str] = &[
+                "request",
+                "more",
+                "last",
+                "absent",
+                "carry",
+                "full_page",
+                "max_pages",
+                "page_size",
+                "before",
+                "always",
+                "ends",
+            ];
             let Some(items) = self.table(&e.value, &path, KEYS) else {
                 continue;
             };
@@ -61,6 +84,11 @@ impl Reader<'_> {
                 carry: vec![],
                 full_page: None,
                 max_pages: None,
+                last_other: false,
+                page_size: None,
+                back: None,
+                always: false,
+                partial: false,
             };
             let mut absent_span = None;
             for i in items {
@@ -68,7 +96,53 @@ impl Reader<'_> {
                 match i.key.as_str() {
                     "request" => p.request = self.page_requests(&i.value, &what),
                     "more" => p.more = self.flag(&i.value, &what),
+                    "last" if matches!(&i.value.kind, Kind::Str(s) if s == "other") => p.last_other = true,
                     "last" => p.last = self.flag(&i.value, &what),
+                    "always" => p.always = matches!(i.value.kind, Kind::Bool(true)),
+                    "ends" => match self.str_of(&i.value, &what) {
+                        Some("partial") => p.partial = true,
+                        Some(other) => self.error(
+                            Code::UnknownValue,
+                            format!("{what} is \"partial\", or left out for incomplete, not `{other}`"),
+                            i.value.span,
+                            "here",
+                        ),
+                        None => {}
+                    },
+                    "before" => {
+                        let text = self.str_of(&i.value, &what).unwrap_or_default();
+                        let (rest, same_day) = match text.strip_suffix(" same day") {
+                            Some(rest) => (rest, true),
+                            None => (text, false),
+                        };
+                        let offset = rest.strip_prefix("oldest").map(str::trim).and_then(|o| {
+                            if o.is_empty() {
+                                return Some(0);
+                            }
+                            let (sign, amount) = o.split_once(' ')?;
+                            let (digits, unit) = amount.split_at(amount.find(|c: char| !c.is_ascii_digit())?);
+                            let scale = match unit {
+                                "ms" => 1,
+                                "s" => 1000,
+                                _ => return None,
+                            };
+                            let n = digits.parse::<i64>().ok()? * scale;
+                            match sign {
+                                "-" => Some(-n),
+                                "+" => Some(n),
+                                _ => None,
+                            }
+                        });
+                        match offset {
+                            Some(ms) => p.back = Some((ms, same_day)),
+                            None => self.error(
+                                Code::BadValue,
+                                format!("{what} is `oldest`, with an offset such as `- 1ms` or `- 1s`, and `same day`"),
+                                i.value.span,
+                                "here",
+                            ),
+                        }
+                    }
                     "absent" => {
                         absent_span = Some(i.key_span);
                         if let Some(text) = self.str_of(&i.value, &what) {
@@ -94,15 +168,15 @@ impl Reader<'_> {
                             }
                         }
                     }
-                    "full_page" | "max_pages" => {
+                    "full_page" | "max_pages" | "page_size" => {
                         let n = self.int_of(&i.value, &what);
                         if n.is_some_and(|n| n < 1) {
                             self.error(Code::BadValue, format!("{what} is at least 1"), i.value.span, "here");
                         }
-                        if i.key == "full_page" {
-                            p.full_page = n;
-                        } else {
-                            p.max_pages = n;
+                        match i.key.as_str() {
+                            "full_page" => p.full_page = n,
+                            "page_size" => p.page_size = n,
+                            _ => p.max_pages = n,
                         }
                     }
                     _ => {}
@@ -129,7 +203,12 @@ impl Reader<'_> {
                     "this rule",
                 );
             }
-            if p.more.is_none() && p.carry.is_empty() && p.full_page.is_none() {
+            if p.more.is_none()
+                && p.carry.is_empty()
+                && p.full_page.is_none()
+                && p.back.is_none()
+                && p.page_size.is_none()
+            {
                 self.error(
                     Code::MissingKey,
                     format!("{section} needs `more`, `carry` or `full_page`: how a listing knows its last page"),
@@ -185,6 +264,14 @@ impl Reader<'_> {
                 } else {
                     next = text;
                 }
+            }
+            if next.as_deref() == Some("+1") && first.as_deref().is_none_or(|f| f.parse::<i64>().is_err()) {
+                self.error(
+                    Code::BadValue,
+                    format!("{inner} counts pages from `first`, a number"),
+                    e.key_span,
+                    "here",
+                );
             }
             match next {
                 Some(next) => out.push(PageRequest {
