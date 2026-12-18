@@ -292,30 +292,38 @@ impl Reader<'_> {
     }
 }
 
-/// The statuses a predicate admits: those it states, or `default`.
-fn statuses(p: &Pred, default: (u16, u16)) -> Vec<(u16, u16)> {
+/// A condition's values in an environment.
+fn lits_in<'a>(c: &'a Cond, env: &'a str) -> impl Iterator<Item = &'a Lit> {
+    c.lits
+        .iter()
+        .filter(move |(e, _)| e.is_none_or(|e| e == env))
+        .map(|(_, l)| l)
+}
+
+/// The statuses a predicate admits in an environment: those it states, or `default`.
+fn statuses(p: &Pred, env: &str, default: (u16, u16)) -> Vec<(u16, u16)> {
     let stated: Vec<(u16, u16)> = p
         .conds
         .iter()
         .filter(|c| c.key == "status")
-        .flat_map(|c| &c.lits)
-        .filter_map(|(_, l)| match l {
+        .flat_map(|c| lits_in(c, env))
+        .filter_map(|l| match l {
             Lit::Status(a, b) => Some((*a, *b)),
             Lit::Text(_) => None,
         })
         .collect();
-    if p.conds.iter().any(|c| c.key == "status") {
-        stated
-    } else {
-        vec![default]
-    }
+    if stated.is_empty() { vec![default] } else { stated }
 }
 
-/// Whether one reply could match both: no condition on the same field keeps them apart.
-/// A success is a 2xx reply whatever `ok` says, so an `ok` without a status admits only 2xx.
-pub fn may_overlap(ok: &Pred, refusal: &Pred, field_of: &dyn Fn(&str) -> String) -> bool {
-    let a = statuses(ok, (200, 299));
-    let b = statuses(refusal, (100, 599));
+/// Whether one reply in `env` could match both: no condition on the same field keeps them apart.
+/// A success is a 2xx reply whatever `ok` says, and a condition with no value in `env` keeps nothing apart.
+pub fn may_overlap(ok: &Pred, refusal: &Pred, env: &str, field_of: &dyn Fn(&str) -> String) -> bool {
+    let a: Vec<(u16, u16)> = statuses(ok, env, (200, 299))
+        .into_iter()
+        .map(|(lo, hi)| (lo.max(200), hi.min(299)))
+        .filter(|(lo, hi)| lo <= hi)
+        .collect();
+    let b = statuses(refusal, env, (100, 599));
     if !a.iter().any(|(lo, hi)| b.iter().any(|(l2, h2)| lo <= h2 && l2 <= hi)) {
         return false;
     }
@@ -324,8 +332,12 @@ pub fn may_overlap(ok: &Pred, refusal: &Pred, field_of: &dyn Fn(&str) -> String)
             if field_of(&x.key) != field_of(&y.key) {
                 continue;
             }
-            let shared = x.lits.iter().any(|(_, l)| y.lits.iter().any(|(_, m)| l == m));
-            if !shared {
+            let (mut xs, mut ys) = (lits_in(x, env).peekable(), lits_in(y, env).peekable());
+            if xs.peek().is_none() || ys.peek().is_none() {
+                continue;
+            }
+            let ys: Vec<&Lit> = ys.collect();
+            if !xs.any(|l| ys.contains(&l)) {
                 return false;
             }
         }
@@ -336,7 +348,7 @@ pub fn may_overlap(ok: &Pred, refusal: &Pred, field_of: &dyn Fn(&str) -> String)
 #[cfg(test)]
 mod tests {
     use crate::diag::Code;
-    use crate::spec::tests::{codes, sample_with};
+    use crate::spec::tests::{codes, read_text, sample_with};
 
     #[test]
     fn a_refusal_that_a_success_can_match_is_refused() {
@@ -345,6 +357,29 @@ mod tests {
         let text = sample_with("status = 400, code = [\"E1001\"]", "status = \"2xx\"");
         assert_eq!(codes(&text), [Code::OverlappingOutcomes]);
         let text = sample_with("status = 400, code = [\"E1001\"]", "status = 200, result = \"1\"");
+        assert!(codes(&text).is_empty());
+    }
+
+    #[test]
+    fn outcomes_are_apart_in_each_environment() {
+        let text = sample_with(
+            "method = \"DELETE\"",
+            "method = \"DELETE\"\nok = { result = { real = \"0\", demo = \"9\" } }",
+        );
+        let apart = text.replace("result = \"9\", code", "result = { real = \"9\", demo = \"0\" }, code");
+        assert!(codes(&apart).is_empty());
+        let both = text.replace("result = \"9\", code", "result = { real = \"9\", demo = \"9\" }, code");
+        let d = read_text(&both).unwrap_err();
+        assert_eq!(
+            d[0].message,
+            "refusal `too_late` of [cancel] can match a reply that `ok` reads as a success on demo: state a status or a field value that keeps them apart"
+        );
+    }
+
+    #[test]
+    fn a_success_is_2xx_whatever_ok_lists() {
+        let text = sample_with("status = 400, code = [\"E1001\"]", "status = 400, result = \"0\"")
+            .replace("[place]\n", "[place]\nok = { status = [200, 400], result = \"0\" }\n");
         assert!(codes(&text).is_empty());
     }
 

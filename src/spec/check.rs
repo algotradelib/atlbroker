@@ -588,11 +588,22 @@ fn outcomes(spec: &Spec, call: &Call, err: &mut Err) {
             "message" => envelope.message.as_ref().map_or(key.to_string(), |(p, _)| p.clone()),
             _ => key.to_string(),
         };
-        if may_overlap(ok, &r.pred, &field_of) {
+        let envs: Vec<&str> = spec
+            .environments
+            .iter()
+            .copied()
+            .filter(|env| may_overlap(ok, &r.pred, env, &field_of))
+            .collect();
+        if !envs.is_empty() {
+            let on = if envs.len() < spec.environments.len() {
+                format!(" on {}", envs.join(", "))
+            } else {
+                String::new()
+            };
             err(
                 Code::OverlappingOutcomes,
                 format!(
-                    "refusal `{}` of {} can match a reply that `ok` reads as a success: state a status or a field value that keeps them apart",
+                    "refusal `{}` of {} can match a reply that `ok` reads as a success{on}: state a status or a field value that keeps them apart",
                     r.name, call.section
                 ),
                 r.span,

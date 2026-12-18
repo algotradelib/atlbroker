@@ -91,7 +91,8 @@ A refusal may be a status alone where the broker refuses before any route, such 
 `acknowledgement` names the fields that carry an acknowledgement, and the forms in which they are empty: `""` is absent or the empty text, and `0` is also a number zero or a text of zeros.
 A reply with any of them outside its empty forms is not a refusal.
 
-No reply may be both a success and a refusal: a refusal states a status or a field value that `ok` cannot have.
+No reply may be both a success and a refusal: a refusal states a status or a field value that `ok` cannot have, in each environment.
+A success's statuses are the 2xx ones `ok` lists, and a condition with no value for an environment keeps nothing apart there.
 
 ## Order references
 
