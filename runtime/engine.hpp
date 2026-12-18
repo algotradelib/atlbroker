@@ -109,15 +109,22 @@ struct Case {
 template <class T>
 using Varied = std::vector<Case<T>>;
 
-/** @brief The value for an environment and a side, or null. */
+/** @brief The case for an environment and a side, or null. */
 template <class T>
-const T* pick(const Varied<T>& cases, std::string_view env, std::string_view side) {
+const Case<T>* picked(const Varied<T>& cases, std::string_view env, std::string_view side) {
   for (const auto& one : cases) {
     if ((one.env_.empty() || one.env_ == env) && (one.side_.empty() || one.side_ == side)) {
-      return &one.value_;
+      return &one;
     }
   }
   return nullptr;
+}
+
+/** @brief The value for an environment and a side, or null. */
+template <class T>
+const T* pick(const Varied<T>& cases, std::string_view env, std::string_view side) {
+  const auto* one = picked(cases, env, side);
+  return one == nullptr ? nullptr : &one->value_;
 }
 
 /** @brief A header or a request field. */
@@ -1130,18 +1137,16 @@ private:
     const auto unsupported = [&](const std::string& what) {
       refuse("order_unsupported", spec_->name_ + " does not take " + what);
     };
-    for (const auto& one : call.path_) {
-      sided = sided || !one.side_.empty();
+    if (const auto* path = picked(call.path_, env_, side)) {
+      sided = !path->side_.empty();
     }
     for (const auto* fields : {&call.request_, &call.headers_}) {
       for (const auto& field : *fields) {
-        for (const auto& one : field.value_) {
-          sided = sided || !one.side_.empty();
-        }
-        const auto* sent = pick(field.value_, env_, side);
-        if (sent == nullptr) {
+        const auto* one = picked(field.value_, env_, side);
+        if (one == nullptr) {
           continue;
         }
+        const auto* sent = &one->value_;
         for (const auto& piece : *sent) {
           if (!piece.value_) {
             continue;
@@ -1166,6 +1171,7 @@ private:
             unsupported(word + " for " + side + " orders here: `" + field.name_ + "` is left out");
           }
         }
+        sided = sided || (!one->side_.empty() && render(*sent, values, field.name_, true));
       }
     }
     if (!sided) {

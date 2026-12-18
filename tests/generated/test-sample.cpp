@@ -4,6 +4,7 @@
 #include <edge.hpp>
 #include <omitted.hpp>
 #include <sample.hpp>
+#include <sideless.hpp>
 #include <variant.hpp>
 
 #include <algotradelib/runner>
@@ -160,6 +161,13 @@ struct Omitted {
   using Operations = omitted::Operations;
   using Config = omitted::Config;
   using Request = omitted::engine::Request;
+};
+
+struct Sideless {
+  using Client = sideless::Client;
+  using Operations = sideless::Operations;
+  using Config = sideless::Config;
+  using Request = sideless::engine::Request;
 };
 
 auto sample_client(const std::shared_ptr<Script>& script) {
@@ -658,4 +666,14 @@ TEST_CASE("a failed token renewal leaves no token to reuse", "[before dispatch]"
   CHECK(script->tokens_ == 3);
   REQUIRE(script->sent_.size() == 2);
   CHECK(script->sent_[1].headers_[0].second == "Bearer T3");
+}
+
+TEST_CASE("an order whose only side binding is left out is refused before dispatch", "[before dispatch]") {
+  auto script = std::make_shared<Script>();
+  auto client = connect<Sideless>(script);
+  const auto result = client->place(buy());
+  CHECK(outcome(result) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(result.error().broker_code_ == "order_unsupported");
+  CHECK(script->sent_.empty());
+  CHECK(script->tokens_ == 0);
 }

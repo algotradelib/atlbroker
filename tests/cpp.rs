@@ -191,6 +191,15 @@ fn generated_headers() {
         "tif = \"{time_in_force}{option.memo?}\"",
     );
     generate(&out, "omitted", &omitted, &[]);
+    let mut sideless = edit(&sample, "name = \"sample\"", "name = \"sideless\"");
+    sideless = edit(&sideless, "side = \"{side}\", ", "");
+    sideless = edit(&sideless, "side = { BUY = \"buy\", SELL = \"sell\" }\n", "");
+    sideless = edit(
+        &sideless,
+        "buy = \"TB01\", sell = \"TS01\"",
+        "buy = \"TB01{option.memo?}\", sell = \"TS01{option.memo?}\"",
+    );
+    generate(&out, "sideless", &sideless, &[]);
     generate(
         &out,
         "sample_cmdatl",
