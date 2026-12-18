@@ -1,6 +1,8 @@
 # atlbroker
 
 <!-- badges: start -->
+[![rust-check](https://github.com/algotradelib/atlbroker/actions/workflows/rust-check.yaml/badge.svg?branch=main)](https://github.com/algotradelib/atlbroker/actions/workflows/rust-check.yaml?query=branch%3Amain)
+[![codecov](https://codecov.io/gh/algotradelib/atlbroker/graph/badge.svg)](https://codecov.io/gh/algotradelib/atlbroker)
 <!-- badges: end -->
 
 A tool to bring a third-party broker to [algotradelib](https://github.com/algotradelib/algotradelib).

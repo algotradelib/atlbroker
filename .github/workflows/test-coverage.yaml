@@ -1,0 +1,49 @@
+# Coverage of atlbroker's Rust code by every test; the tests run the binary as a child process, and it is measured too.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master, 'hotfix/*', 'release/*', develop]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'tests/**'
+      # Read by the tests: the reference's list of diagnostics.
+      - 'docs/reference/**'
+      - 'codecov.yml'
+      - '.github/workflows/test-coverage.yaml'
+  pull_request:
+    branches: [main, master, develop]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'tests/**'
+      # Read by the tests: the reference's list of diagnostics.
+      - 'docs/reference/**'
+      - 'codecov.yml'
+      - '.github/workflows/test-coverage.yaml'
+
+name: test-coverage
+
+jobs:
+  test-coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Coverage
+        run: cargo llvm-cov --locked --lcov --output-path lcov.info
+
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          # A fork has no Codecov token, so a failed upload fails only this repository's runs.
+          fail_ci_if_error: ${{ !github.event.repository.fork }}
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: lcov.info
+          codecov_yml_path: codecov.yml
