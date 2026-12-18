@@ -11,6 +11,7 @@ open = "09:00"
 close = "15:30"
 utc_offset = "+09:00"
 intervals = ["1m", "1d"]
+price_rule = "krx"
 
 [login]
 client_id = {}
@@ -105,6 +106,7 @@ path = "/api/v1/orders"
 headers = { X-Tossinvest-Account = "{option.account}" }
 request = { symbol = "{symbol}", side = "{side}", orderType = "{order_type}", timeInForce = "{time_in_force}", quantity = "{quantity}", price = "{price?}", confirmHighValueOrder = "{confirm_high_value?}" }
 response.result = { orderId = "order_id" }
+decimals = { quantity = 0, price = 0 }
 
 [place.refused]
 opposite_pending = { status = 409, code = ["opposite-pending-order-exists"], opposing = true }

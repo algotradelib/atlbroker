@@ -10,6 +10,9 @@ open = "09:30"
 close = "16:00"
 time_zone = "America/New_York"
 intervals = ["1m", "5m", "15m", "30m", "1h", "1d"]
+symbol = { characters = "A-Z0-9.", length = [1, 16] }
+lot = "1"
+price_rule = "us equity"
 
 [login]
 key_id = {}
@@ -43,6 +46,7 @@ carry = { page_token = "next_page_token" }
 # The next page holds the orders submitted before the last row's.
 [paging.until]
 carry = { until = "last.submitted_at" }
+page_size = 500
 
 # 500 rows may be a cut listing.
 [paging.open]
@@ -75,7 +79,7 @@ path = "/v2/positions"
 sellable = "whole holding"
 require = { asset_class = { is = "text" } }
 keep = { asset_class = "us_equity" }
-fail = { side = "short" }
+fail = [{ side = "short" }, { side = { is = "absent" } }]
 unique = "symbol"
 response = { symbol = "symbol", qty = "quantity", qty_available = "sellable", avg_entry_price = "average_price", current_price = "last_price", market_value = "market_value", unrealized_pl = "profit_loss" }
 
@@ -92,12 +96,38 @@ method = "POST"
 path = "/v2/orders"
 request = { symbol = "{symbol}", qty = "{quantity}", side = "{side}", type = "{order_type}", time_in_force = "day", limit_price = "{price?}" }
 response = { id = "order_id" }
+decimals = { quantity = 0 }
+on_tick = true
+refuse = ["gtc", "ioc", "fok"]
 
 # Refusals seen on the paper host; 401 is the gateway's, before any route.
 [place.refused]
 gateway = { status = 401, as = "authentication" }
 forbidden = { status = 403, code = ["40310000"] }
 unprocessable = { status = 422, code = ["42210000"] }
+
+# Reads before an order, as the built-in makes them; a mismatched or missing field is a failed require.
+[place.before.asset]
+method = "GET"
+path = "/v2/assets/{symbol_or_asset_id}"
+request = { symbol_or_asset_id = "{symbol}" }
+missing = "instrument_not_listed"
+require = { symbol = "{symbol}", class = "us_equity", status = "active", tradable = true, exchange = ["AMEX", "ARCA", "BATS", "NYSE", "NASDAQ", "NYSEARCA", "TXSE"] }
+
+[place.before.position]
+method = "GET"
+side = "sell"
+path = "/v2/positions/{symbol_or_asset_id}"
+request = { symbol_or_asset_id = "{symbol}" }
+missing = "no_position"
+require = { symbol = "{symbol}", asset_class = "us_equity", side = "long", qty_available = ">= {quantity}", qty = ">= {quantity}" }
+
+[place.before.clock]
+method = "GET"
+path = "/v3/clock"
+request = { markets = "XNYS" }
+require = { "clocks[market.mic=XNYS].phase" = "core" }
+as = "cancelled"
 
 # 204 No Content, also for an order already canceled.
 [cancel]

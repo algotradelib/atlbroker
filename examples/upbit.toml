@@ -9,6 +9,10 @@ venue = "unspecified"
 currency = "KRW"
 time_zone = "UTC"
 intervals = ["1m", "3m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"]
+symbol = { prefix = "KRW-", characters = "A-Z0-9", length = [1, 15] }
+lot = "0.00000001"
+# The KRW grid since 2025-07-31.
+price_rule = [["0", "0.00000001"], ["0.00001", "0.0000001"], ["0.0001", "0.000001"], ["0.001", "0.00001"], ["0.01", "0.0001"], ["0.1", "0.001"], ["1", "0.01"], ["10", "0.1"], ["100", "1"], ["5000", "5"], ["10000", "10"], ["50000", "50"], ["100000", "100"], ["500000", "500"], ["1000000", "1000"]]
 
 [login]
 access_key = {}
@@ -76,7 +80,7 @@ method = "GET"
 path = "/v1/accounts"
 sellable = "whole holding"
 skip = { currency = "KRW" }
-keep = { compare = "quantity > 0" }
+keep = { symbol = "valid", compare = "quantity > 0" }
 response = { currency = "symbol KRW-{}", balance = ["sellable", "quantity"], locked = "quantity", avg_buy_price = "average_price when unit_currency=KRW" }
 
 [instrument]
@@ -102,6 +106,10 @@ method = "POST"
 path = "/v1/orders"
 request = { market = "{symbol}", side = "{side}", volume = "{quantity}", price = "{price?}", ord_type = "{order_type}", time_in_force = { limit = "{time_in_force}" }, smp_type = "cancel_taker" }
 response = { uuid = "order_id" }
+decimals = { quantity = 8 }
+on_tick = true
+total = ["5000", "1000000000"]
+refuse = ["market buy", "market gtc", "market ioc", "market fok"]
 echo = { market = "market", side = "side", ord_type = "ord_type", time_in_force = "time_in_force or absent", price = "price", volume = "volume", smp_type = "smp_type" }
 
 [place.refused]
@@ -132,6 +140,7 @@ paging = "pages"
 request = { "states[]" = ["wait", "watch"], page = "1", limit = "100" }
 response = { uuid = "order_id", market = "symbol", side = "side", ord_type = "order_type", time_in_force = "time_in_force", state = "status", volume = "quantity or filled", price = ["price unless ord_type=price", "amount when ord_type=price"], executed_volume = "filled", created_at = "ordered_at RFC 3339" }
 unique = "order_id"
+keep = { symbol = "valid" }
 status = [{ state = ["wait", "watch"], compare = "filled > 0", is = "partially filled" }, { read = "state" }]
 
 [order_history]
@@ -143,6 +152,7 @@ require = { state = ["done", "cancel"] }
 request = { start_time = "{from start epoch ms}", end_time = "{to end - 1ms epoch ms}", limit = "100", order_by = "desc" }
 response = { uuid = "order_id", market = "symbol", side = "side", ord_type = "order_type", time_in_force = "time_in_force", state = "status", volume = "quantity or filled", price = ["price unless ord_type=price", "amount when ord_type=price"], executed_volume = "filled", created_at = "ordered_at RFC 3339" }
 unique = "order_id"
+keep = { symbol = "valid" }
 max_days = 7
 
 # Upbit gives no cursor: a full page may leave orders out.

@@ -10,12 +10,14 @@ open = "09:00"
 close = "15:30"
 time_zone = "Asia/Seoul"
 intervals = ["1m", "1d"]
+symbol = { characters = "A-Za-z0-9", length = [6, 7] }
+price_rule = "krx"
 
 [login]
 app_key = {}
 app_secret = { secret = true }
-account_number = { prompt = "Account number (8 digits): " }
-account_product_code = { optional = true, default = "01", prompt = "Account product code: " }
+account_number = { digits = 8, prompt = "Account number (8 digits): " }
+account_product_code = { optional = true, default = "01", digits = 2, prompt = "Account product code: " }
 
 # FID_COND_MRKT_DIV_CODE: J is KRX, NX NXT, UN both; a login reads KRX (krx::login_config).
 [options]
@@ -34,7 +36,7 @@ custtype = "P"
 
 [response]
 ok = { rt_cd = "0" }
-code = "msg_cd"
+code = ["msg_cd", "error_code"]
 message = "msg1"
 unauthorized = { msg_cd = ["EGW00121", "EGW00123"] }
 # A rate-limited read holds the client a second (adapter::apply_rate_limit_refusal).
@@ -139,6 +141,8 @@ path = "/uapi/domestic-stock/v1/trading/order-cash"
 headers = { tr_id = { real = { buy = "TTTC0012U", sell = "TTTC0011U" }, demo = { buy = "VTTC0012U", sell = "VTTC0011U" } } }
 request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", PDNO = "{symbol}", ORD_DVSN = "{order_type}", ORD_QTY = "{quantity}", ORD_UNPR = "{price or 0}", EXCG_ID_DVSN_CD = { real = "{venue?}" } }
 response.output = { ODNO = "order_id", KRX_FWDG_ORD_ORGNO = "branch" }
+decimals = { quantity = 0, price = 0 }
+refuse = { real = ["market day NXT"], demo = ["NXT", "COMBINED"] }
 
 # Recognized by the built-in, each from its own server, in an HTTP 200 without an acknowledgement.
 [place.refused]

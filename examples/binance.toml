@@ -8,6 +8,7 @@ venue = "unspecified"
 currency = "USDT"
 time_zone = "UTC"
 intervals = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"]
+symbol = { suffix = "USDT", characters = "A-Z0-9", length = [1, 8] }
 
 [login]
 api_key = {}
@@ -94,6 +95,7 @@ headers = { X-MBX-APIKEY = "{login.api_key}" }
 body = "query"
 request = { symbol = "{symbol}", side = "{side}", type = "{order_type}", timeInForce = { limit = "{time_in_force}" }, quantity = "{quantity}", price = "{price?}", timestamp = "{now epoch ms}" }
 response = { orderId = "order_id" }
+refuse = ["market gtc", "market ioc", "market fok"]
 unknown = { code = [-1000, -1001, -1006, -1007] }
 echo = { symbol = "symbol", side = "side", type = "type", timeInForce = "timeInForce", origQty = "quantity", price = "price" }
 
@@ -126,6 +128,7 @@ path = "/api/v3/openOrders"
 headers = { X-MBX-APIKEY = "{login.api_key}" }
 request = { timestamp = "{now epoch ms}" }
 unique = "reference"
+keep = { symbol = "valid" }
 response = { symbol = "symbol", orderId = "order_id", side = "side", type = "order_type", timeInForce = "time_in_force", status = "status", origQty = "quantity", price = "price unless 0", executedQty = "filled", time = "ordered_at epoch ms" }
 
 [order_history]
