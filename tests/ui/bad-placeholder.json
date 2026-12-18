@@ -1,1 +1,1 @@
-{"severity":"error","code":"bad-placeholder","message":"a `{` is not closed","file":"tests/ui/bad-placeholder.toml","span":{"start":{"line":20,"column":23},"end":{"line":20,"column":24},"byte_start":259,"byte_end":260},"label":"opened here","notes":[]}
+{"severity":"error","code":"bad-placeholder","message":"a `{` is not closed","file":"tests/ui/bad-placeholder.toml","span":{"start":{"line":20,"column":23},"end":{"line":20,"column":24},"byte_start":259,"byte_end":260},"label":"opened here","secondary":[],"notes":[]}

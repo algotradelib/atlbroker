@@ -179,7 +179,7 @@ pub fn to_json(d: &Diag, file: &str, source: &str) -> String {
     let (l2, c2, _, _) = line_col(source, span.end);
     let notes: Vec<String> = d.notes.iter().map(|n| json_string(n)).collect();
     format!(
-        "{{\"severity\":\"error\",\"code\":{},\"message\":{},\"file\":{},\"span\":{{\"start\":{{\"line\":{l1},\"column\":{c1}}},\"end\":{{\"line\":{l2},\"column\":{c2}}},\"byte_start\":{},\"byte_end\":{}}},\"label\":{},\"notes\":[{}]}}",
+        "{{\"severity\":\"error\",\"code\":{},\"message\":{},\"file\":{},\"span\":{{\"start\":{{\"line\":{l1},\"column\":{c1}}},\"end\":{{\"line\":{l2},\"column\":{c2}}},\"byte_start\":{},\"byte_end\":{}}},\"label\":{},\"secondary\":[],\"notes\":[{}]}}",
         json_string(d.code.as_str()),
         json_string(&d.message),
         json_string(file),
@@ -221,7 +221,7 @@ mod tests {
         let d = Diag::new(Code::WrongType, "say \"x\"", Span::new(13, 14), "l\tab");
         assert_eq!(
             to_json(&d, "a b.toml", source),
-            "{\"severity\":\"error\",\"code\":\"wrong-type\",\"message\":\"say \\\"x\\\"\",\"file\":\"a b.toml\",\"span\":{\"start\":{\"line\":2,\"column\":8},\"end\":{\"line\":2,\"column\":9},\"byte_start\":13,\"byte_end\":14},\"label\":\"l\\tab\",\"notes\":[]}"
+            "{\"severity\":\"error\",\"code\":\"wrong-type\",\"message\":\"say \\\"x\\\"\",\"file\":\"a b.toml\",\"span\":{\"start\":{\"line\":2,\"column\":8},\"end\":{\"line\":2,\"column\":9},\"byte_start\":13,\"byte_end\":14},\"label\":\"l\\tab\",\"secondary\":[],\"notes\":[]}"
         );
         assert_eq!(clamp(Span::new(3, 99), source), Span::new(2, source.len()));
         assert!(render(&d, "f", "").contains("--> f:1:1"));

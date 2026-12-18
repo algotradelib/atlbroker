@@ -1,1 +1,1 @@
-{"severity":"error","code":"unknown-placeholder","message":"`{ticker}` is not a value atlbroker knows","file":"tests/ui/unknown-placeholder.toml","span":{"start":{"line":20,"column":23},"end":{"line":20,"column":31},"byte_start":272,"byte_end":280},"label":"unknown","notes":[]}
+{"severity":"error","code":"unknown-placeholder","message":"`{ticker}` is not a value atlbroker knows","file":"tests/ui/unknown-placeholder.toml","span":{"start":{"line":20,"column":23},"end":{"line":20,"column":31},"byte_start":272,"byte_end":280},"label":"unknown","secondary":[],"notes":[]}

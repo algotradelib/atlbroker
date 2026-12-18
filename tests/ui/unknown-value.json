@@ -1,1 +1,1 @@
-{"severity":"error","code":"unknown-value","message":"a method is GET, POST, PUT, PATCH or DELETE, not `FETCH`","file":"tests/ui/unknown-value.toml","span":{"start":{"line":18,"column":10},"end":{"line":18,"column":17},"byte_start":224,"byte_end":231},"label":"here","notes":[]}
+{"severity":"error","code":"unknown-value","message":"a method is GET, POST, PUT, PATCH or DELETE, not `FETCH`","file":"tests/ui/unknown-value.toml","span":{"start":{"line":18,"column":10},"end":{"line":18,"column":17},"byte_start":224,"byte_end":231},"label":"here","secondary":[],"notes":[]}

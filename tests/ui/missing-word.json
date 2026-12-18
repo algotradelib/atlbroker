@@ -1,1 +1,1 @@
-{"severity":"error","code":"missing-word","message":"[holdings] reads no `quantity` from its reply","file":"tests/ui/missing-word.toml","span":{"start":{"line":29,"column":2},"end":{"line":29,"column":10},"byte_start":530,"byte_end":538},"label":"this call","notes":[]}
+{"severity":"error","code":"missing-word","message":"[holdings] reads no `quantity` from its reply","file":"tests/ui/missing-word.toml","span":{"start":{"line":29,"column":2},"end":{"line":29,"column":10},"byte_start":530,"byte_end":538},"label":"this call","secondary":[],"notes":[]}
