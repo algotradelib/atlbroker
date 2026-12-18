@@ -36,6 +36,8 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
 
+A `json` body is an object of strings, in the order of `request`; a `query` or `form` body is percent-encoded.
+
 A listing the broker cannot answer completely holds `incomplete` and no other key: it makes no call, and is always reported incomplete.
 
 ```toml
