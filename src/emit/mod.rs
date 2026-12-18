@@ -84,12 +84,17 @@ pub(crate) struct Out {
 }
 
 impl Out {
+    /// A line, broken after a comma outside a string where it would pass 120 columns.
     pub fn line(&mut self, s: &str) {
-        if !s.is_empty() {
-            self.text.push_str(&"  ".repeat(self.depth));
-            self.text.push_str(s);
+        let indent = "  ".repeat(self.depth);
+        for (i, piece) in wrap(s, 120 - indent.len()).iter().enumerate() {
+            if !piece.is_empty() {
+                self.text.push_str(&indent);
+                self.text.push_str(if i == 0 { "" } else { "    " });
+                self.text.push_str(piece);
+            }
+            self.text.push('\n');
         }
-        self.text.push('\n');
     }
 
     pub fn open(&mut self, s: &str) {
@@ -101,6 +106,32 @@ impl Out {
         self.depth -= 1;
         self.line(s);
     }
+}
+
+/// `s` in pieces of at most `width` characters where a comma outside a string allows, each continuation 4 narrower.
+fn wrap(s: &str, width: usize) -> Vec<&str> {
+    let mut out = vec![];
+    let (mut start, mut cut, mut quoted, mut escaped) = (0, None, false, false);
+    for (i, c) in s.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => cut = Some(i + 1),
+            _ => {}
+        }
+        let limit = if out.is_empty() { width } else { width.saturating_sub(4) };
+        if i > start
+            && s[start..i].chars().count() + 1 >= limit
+            && let Some(at) = cut.filter(|&at| at > start)
+        {
+            out.push(&s[start..at]);
+            start = at + usize::from(s[at..].starts_with(' '));
+            cut = None;
+        }
+    }
+    out.push(&s[start..]);
+    out
 }
 
 /// A C++ string literal; a control character as an octal escape, other text as it is.
