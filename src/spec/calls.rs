@@ -526,6 +526,16 @@ impl Reader<'_> {
                 "skip" | "keep" => {
                     // `compare` is over number words, beside the fields.
                     let mut value = e.value.clone();
+                    if let Kind::Table(entries) = &value.kind
+                        && let Some(is) = entries.iter().find(|c| c.key == "is")
+                    {
+                        self.error(
+                            Code::UnknownKey,
+                            format!("{what} names rows by their fields; `is` gives a status in a `status` rule"),
+                            is.key_span,
+                            "here",
+                        );
+                    }
                     if let Kind::Table(entries) = &mut value.kind
                         && let Some(at) = entries.iter().position(|c| c.key == "compare")
                     {

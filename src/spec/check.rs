@@ -757,6 +757,8 @@ mod tests {
             counted,
         );
         assert!(codes(&counted).contains(&Code::MissingKey));
+        let is = "paging = \"cursor\"\nskip = { is = \"filled\" }\n";
+        assert!(codes(&sample_with("paging = \"cursor\"\n", is)).contains(&Code::UnknownKey));
     }
 
     #[test]

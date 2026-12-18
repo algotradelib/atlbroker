@@ -1752,11 +1752,11 @@ TEST_CASE("an envelope reads a later code field and may lack its success field",
   settings.login_.key_ = "K";
   auto client = connect<Strict>(script, settings);
   script->add(200, R"({"rc":"1","data":[{"code":"XAAPL","last":"1","cur":"USD"}]})");
-  script->add(400, R"({"err":"E7"})");
+  script->add(400, R"({"err":7})");
   CHECK(!client->quote(us("AAPL")));
   const auto refused = client->quote(us("AAPL"));
   REQUIRE(!refused);
-  CHECK(refused.error().broker_code_ == "E7");
+  CHECK(refused.error().broker_code_ == "7");
   script->add(200, R"({"data":[{"code":"XAAPL","last":"1","cur":"USD"}]})");
   CHECK(client->quote(us("AAPL")));
 
@@ -1767,6 +1767,12 @@ TEST_CASE("an envelope reads a later code field and may lack its success field",
   REQUIRE(!empty);
   CHECK(empty.error().category_ == atl::ErrorCategory::PROTOCOL);
   CHECK(empty.error().message_.find("not what the spec reads") != std::string::npos);
+
+  script->add(200, R"({"rc":"2"})");
+  const auto busy = client->place(buy());
+  REQUIRE(!busy);
+  CHECK(busy.error().category_ == atl::ErrorCategory::RATE_LIMIT);
+  CHECK(busy.error().retry_after_ == std::chrono::seconds(4));
 }
 
 TEST_CASE("a token refusal keeps its status and code and a read refused by login drops the token", "[forms]") {
@@ -1790,4 +1796,15 @@ TEST_CASE("a token refusal keeps its status and code and a read refused by login
   const auto empty = client->working_orders();
   REQUIRE(!empty);
   CHECK(empty.error().broker_code_ == "incomplete_listing");
+}
+
+TEST_CASE("a short page ends a carried listing", "[listings]") {
+  auto script = std::make_shared<Script>();
+  ahead::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Ahead>(script, settings);
+  script->add(200, R"({"rows":[{"id":"1","code":"AAPL","lbl":"BUY","qty":"1","at":"1772409600000"}]})");
+  const auto day = atl::Date{2026, 3, 2};
+  REQUIRE(client->order_history(day, day));
+  CHECK(script->sent_.size() == 1);
 }

@@ -474,7 +474,8 @@ pub fn may_overlap(ok: &Pred, refusal: &Pred, env: &str, field_of: &dyn Fn(&str)
             if ys.iter().any(|l| matches!(l, Lit::Is(_))) {
                 continue;
             }
-            if !xs.any(|l| matches!(l, Lit::Is(_)) || ys.contains(&l)) {
+            // A value is never absent or an object.
+            if !xs.any(|l| matches!(l, Lit::Is(k) if k == "text") || ys.contains(&l)) {
                 return false;
             }
         }

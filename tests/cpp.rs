@@ -309,6 +309,16 @@ fn generated_headers() {
     strict = edit(&strict, "code = \"code\"\n", "code = [\"code\", \"err\"]\n");
     strict = edit(
         &strict,
+        "opposite = { status = 409, opposing = true }\n",
+        "opposite = { status = 409, opposing = true }\nbusy = { status = 200, rc = \"2\", as = \"rate limit\" }\n",
+    );
+    strict = edit(
+        &strict,
+        "{ status = 429 }]",
+        "{ status = 429 }, { rc = \"2\", wait = 4 }]",
+    );
+    strict = edit(
+        &strict,
         "ok = { status = \"2xx\" }\n",
         "ok = { status = \"2xx\", rc = [\"0\", { is = \"absent\" }] }\n",
     );
@@ -322,6 +332,7 @@ fn generated_headers() {
          [place.before.position]\nmethod = \"GET\"\nside = \"sell\"\npath = \"/positions/{code}\"\nrequest = { code = \"{symbol}\" }\nmissing = \"no_position\"\nrequire = { side = \"long\", qty = \">= {quantity}\" }\n\n\
          [place.before.clock]\nmethod = \"GET\"\npath = \"/clock\"\nrequest = { markets = \"XNYS\" }\nrequire = { \"clocks[market.mic=XNYS].phase\" = \"core\" }\nas = \"cancelled\"\n\n[cancel]\n",
     );
+    ahead = edit(&ahead, "max_pages = 3\n", "max_pages = 3\npage_size = 2\n");
     generate(&out, "ahead", &ahead, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),

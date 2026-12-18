@@ -3044,7 +3044,7 @@ private:
         if (!complete) {
           throw incomplete("another page follows, but the reply gives no cursor for it");
         }
-        if (taken == 0) {
+        if (items.empty()) {
           throw incomplete("a page offered another but held no row");
         }
       } else if (
