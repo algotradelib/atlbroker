@@ -261,7 +261,8 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         o.line(&format!("{at}.unsigned_ = true;"));
     }
     if let Some(skip) = &c.skip {
-        o.line(&format!("{at}.skip_ = {};", pred(spec, skip)));
+        let conds: Vec<String> = skip.conds.iter().map(|c| cond(spec, c, true)).collect();
+        o.line(&format!("{at}.skip_ = engine::Pred{{{}}};", conds.join(", ")));
     }
     if let Some(interval) = &c.when.interval {
         o.line(&format!("{at}.when_interval_ = {};", lit(interval)));
@@ -424,14 +425,16 @@ fn format(f: Option<&Format>) -> (&'static str, String) {
 }
 
 fn pred(spec: &Spec, p: &Pred) -> String {
-    let conds: Vec<String> = p.conds.iter().map(|c| cond(spec, c)).collect();
+    let conds: Vec<String> = p.conds.iter().map(|c| cond(spec, c, false)).collect();
     format!("engine::Pred{{{}}}", conds.join(", "))
 }
 
-fn cond(spec: &Spec, c: &Cond) -> String {
+/// `row`: a row's field, its path as written.
+fn cond(spec: &Spec, c: &Cond, row: bool) -> String {
     let e = &spec.envelope;
     let status = c.key == "status";
     let path = match c.key.as_str() {
+        other if row => other.to_string(),
         "status" | "body" => String::new(),
         "code" => e.code.as_ref().map_or("code".to_string(), |(p, _)| p.clone()),
         "message" => e.message.as_ref().map_or("message".to_string(), |(p, _)| p.clone()),

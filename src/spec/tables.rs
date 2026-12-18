@@ -141,7 +141,8 @@ pub fn words(op: Option<Op>) -> &'static [Word] {
         ],
         Some(Op::Instrument) => &["symbol", "name", "lot", "tick"],
         Some(Op::BuyingPower) => &["cash", "currency"],
-        Some(Op::Place | Op::Cancel) => &["order_id", "branch", "symbol"],
+        Some(Op::Place) => &["order_id", "branch", "symbol"],
+        Some(Op::Cancel) => &["order_id", "branch", "symbol", "time"],
         Some(Op::WorkingOrders | Op::OrderHistory) => ROWS,
     }
 }

@@ -786,11 +786,13 @@ TEST_CASE("an index step reads a row whose words strip unsign and skip a zero", 
   auto client = forms_client(script);
   script->add(200, R"({"data":[{"code":"XAAPL","last":"-101.5","vol":"0"}]})");
   script->add(200, R"({"data":[{"code":"XMSFT","last":"1","vol":"5"}]})");
+  script->add(200, R"({"data":[{"code":5,"last":"1"}]})");
   const auto quote = client->quote(us("AAPL"));
   REQUIRE(quote);
   CHECK(quote.value().last_price_ == atl::Decimal64::parse("101.5"));
   CHECK(!quote.value().volume_);
   CHECK(!client->quote(us("AAPL")));
+  CHECK(client->quote(us("AAPL")));
   CHECK(script->sent_[0].target_ == "/quote?code=XAAPL&ts=1772467200000");
 }
 
@@ -1107,7 +1109,7 @@ TEST_CASE("an ed25519 signature covers the query sent and a bad key sends nothin
   CHECK(refused->sent_.empty());
 }
 
-TEST_CASE("a jwt carries the access key a fresh nonce and the hash of the fields and a public call none", "[forms]") {
+TEST_CASE("a jwt carries the access key a fresh nonce and the fields hash and a cancel takes any body", "[forms]") {
   auto script = std::make_shared<Script>();
   auto client = signed_client<Jwt>(script, "S3CRET");
   script->add(200, R"({"data":[{"code":"XAAPL","last":"1"}]})");
@@ -1157,4 +1159,9 @@ TEST_CASE("a jwt carries the access key a fresh nonce and the hash of the fields
     return boost::json::parse(unbase64(one.substr(dot + 1, one.rfind('.') - dot - 1), true)).as_object().at("nonce");
   };
   CHECK(nonce(token) != nonce(other));
+
+  script->add(200, R"({"id":"1"})");
+  script->add(204, "accepted");
+  REQUIRE(client->place(buy()));
+  CHECK(client->cancel("1"));
 }

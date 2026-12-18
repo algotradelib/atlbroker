@@ -65,20 +65,21 @@ A word that is a date or a time is followed by its [format](calls.md#formats).
 A word whose path goes through a value that is not an object, such as a list where the spec reads an object, fails the read; see [Paths](#paths) for lists.
 A field may be read as a list of words, and a number word read from several fields is their sum: `free = ["sellable", "quantity"], locked = "quantity"`.
 A number word may be followed by `unsigned`, which drops its sign, `unless 0`, which reads a zero as absent, or `unless FIELD=TEXT`, absent where the row's field is that text, as `open unless mod_yn=Y`.
-A bar's `open` may be absent.
+A bar's `open` is required, unless its word has one of the `unless` forms.
 `symbol` may be followed by a form: `KRW-{}` adds text around the reply's, and `from A{}` takes it away where it is there and drops everything from a `_`.
-A `symbol` read by quote, bars or instrument is the asked symbol, or the read fails.
+A `symbol` read by quote, bars or instrument as a JSON string is the asked symbol, or the read fails.
 A number is read exactly as written, with its exponent if it has one, and never through binary floating point.
 
 | Section | Words (required in bold) |
 | --- | --- |
 | `[token]` | **token**, expires_in, expires_at |
 | `[quote]` | symbol, **price**, volume, date, time |
-| `[bars]` | **date** or **time**, **open**, **high**, **low**, **close**, **volume**, traded_value |
+| `[bars]` | symbol, **date** or **time**, **open**, **high**, **low**, **close**, **volume**, traded_value |
 | `[holdings]` | **symbol**, name, **quantity**, sellable, average_price, last_price, market_value, profit_loss |
 | `[instrument]` | symbol, name, lot, tick |
 | `[buying_power]` | **cash**, currency |
-| `[place]`, `[cancel]` | order_id, branch, symbol |
+| `[place]` | order_id, branch, symbol |
+| `[cancel]` | order_id, branch, symbol, time |
 | `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, filled, remaining, average_price, ordered_at, date, time |
 
 Buying power is in the currency its reply states where it reads `currency`, a reply without it failing; otherwise it is in `[market]`'s currency, and any other is refused before sending.
@@ -114,7 +115,7 @@ too_late = { status = 200, result = "9", code = ["E2001"], acknowledgement = { "
 
 A refusal is listed only where the broker's document says the order was declined.
 After an order is sent, any other failure leaves its outcome unknown, whatever its status, so a run reads the account before it decides.
-A cancel succeeds only with the words its `response` maps, each a text that is not empty; with `ok = { status = 204, body = "empty" }` a reply with no body succeeds.
+A cancel succeeds only with the words its `response` maps, each a text that is not empty; with `ok = { status = 204, body = "empty" }` a reply with no body succeeds, and with `body = "any"` any body.
 A refusal may be a status alone where the broker refuses before any route, such as a 401 from its gateway.
 
 `acknowledgement` names the fields that carry an acknowledgement, and the forms in which they are empty: `""` is absent or the empty text, and `0` is also a number zero or a text of zeros.

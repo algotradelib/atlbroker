@@ -111,6 +111,15 @@ impl Reader<'_> {
     }
 
     fn cond(&mut self, e: &Entry, what: &str) -> Option<Cond> {
+        if e.key == "body" && !(what.starts_with("`cancel") && what.ends_with(".ok`")) {
+            self.error(
+                Code::BadValue,
+                "`body` is a condition of cancel's `ok` only, a success that needs no reply",
+                e.key_span,
+                "here",
+            );
+            return None;
+        }
         let status = e.key == "status";
         let mut lits = vec![];
         match &e.value.kind {

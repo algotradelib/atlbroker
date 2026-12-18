@@ -237,15 +237,7 @@ impl Reader<'_> {
                     kind: Kind::Table(merged),
                 },
             };
-            // What the call's own keys get wrong is reported once, for the call.
-            let reported = self.diags.len();
             let mut one = self.call(&named, op);
-            let inside = |s: Span| s.start >= case.key_span.start && s.end <= case.value.span.end;
-            let mut index = reported;
-            self.diags.retain(|d| {
-                index += 1;
-                index <= reported || inside(d.span)
-            });
             one.when = When::of(&case.key, op).unwrap_or_default();
             call.cases.push(one);
         }
@@ -378,15 +370,8 @@ impl Reader<'_> {
                 "ok" => {
                     call.ok = self.pred(&e.value, &what);
                     for c in call.ok.iter().flat_map(|p| &p.conds).filter(|c| c.key == "body") {
-                        if op != Some(Op::Cancel)
-                            || !matches!(c.lits.as_slice(), [(None, Lit::Text(t))] if t == "empty")
-                        {
-                            self.error(
-                                Code::BadValue,
-                                "`body = \"empty\"` is a success for cancel only, which needs no reply",
-                                c.span,
-                                "here",
-                            );
+                        if !matches!(c.lits.as_slice(), [(None, Lit::Text(t))] if t == "empty" || t == "any") {
+                            self.error(Code::BadValue, "`body` is \"empty\" or \"any\"", c.span, "here");
                         }
                     }
                 }
@@ -698,6 +683,20 @@ mod tests {
     fn sellable_is_whole_holding_only() {
         let text = sample_with("sellable = \"whole holding\"", "sellable = \"some\"");
         assert_eq!(codes(&text), [Code::UnknownValue]);
+    }
+
+    #[test]
+    fn a_case_reports_its_own_keys_once() {
+        let bars = "response.data.rows = { day = \"date YYYYMMDD\", hm = \"time HHmm\", o = \"open\", h = \"high\", l = \"low\", c = \"close\", v = \"volume\" }\n";
+        let text = sample_with(
+            bars,
+            &format!("{bars}stamp = \"clse\"\n\n[bars.\"1m\"]\nin_progress = \"dropped\"\n"),
+        );
+        assert_eq!(codes(&text), [Code::UnknownValue]);
+        let text = sample_with(bars, &format!("{bars}\n[bars.\"1m\"]\nstamp = \"clse\"\n"));
+        assert_eq!(codes(&text), [Code::UnknownValue]);
+        let text = sample_with("[place]\n", "[place]\nok = { status = \"2xx\", body = \"empty\" }\n");
+        assert_eq!(codes(&text), [Code::BadValue]);
     }
 
     #[test]

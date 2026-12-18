@@ -148,6 +148,14 @@ pub fn read(root: &Node, source: &str) -> Result<Spec, Vec<Diag>> {
         diags: vec![],
     };
     let spec = r.spec(block, anchor);
+    // A case reads its call's keys again: what they get wrong is reported once.
+    let mut seen: Vec<(Code, Span)> = vec![];
+    r.diags.retain(|d| {
+        let key = (d.code, d.span);
+        let new = !seen.contains(&key);
+        seen.push(key);
+        new
+    });
     if r.diags.is_empty() {
         check::check(&spec, anchor, prefix, &mut r.diags);
     }

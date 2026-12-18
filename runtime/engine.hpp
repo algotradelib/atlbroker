@@ -1260,7 +1260,10 @@ public:
           return false;
         }
         bar.timestamp_ = *at;
-        bar.open_ = number(call, &row, "open");
+        const auto* open = find_word(call, "open");
+        const bool may_lack =
+          open != nullptr && (open->format_ == Format::UNLESS_FIELD || open->format_ == Format::UNLESS_ZERO);
+        bar.open_ = may_lack ? number(call, &row, "open") : required(call, &row, "open");
         bar.high_ = required(call, &row, "high");
         bar.low_ = required(call, &row, "low");
         bar.close_ = required(call, &row, "close");
@@ -1806,7 +1809,7 @@ private:
       bool any = false;
       std::optional<std::string> written;
       if (!cond.status_ && cond.path_.empty()) {
-        // A condition with no path is on the body: `empty` where it has no bytes.
+        // A condition with no path is on the body: `empty` where it has no bytes, `any` always.
         written = reply.http_.body().empty() ? "empty" : "";
       } else if (!cond.status_) {
         written = reply.text(cond.path_);
@@ -1815,7 +1818,8 @@ private:
         if (!lit.env_.empty() && lit.env_ != env_) {
           continue;
         }
-        any = any ||
+        const bool body = !cond.status_ && cond.path_.empty() && lit.text_ == "any";
+        any = any || body ||
           (cond.status_ ? reply.status() >= lit.low_ && reply.status() <= lit.high_ : written && *written == lit.text_);
       }
       if (!any) {
@@ -1954,10 +1958,11 @@ private:
     const auto request = build(call, values, {});
     auto http = dispatch(request, true);
     const Reply reply(http);
-    const bool empty = call.ok_ && std::any_of(call.ok_->begin(), call.ok_->end(), [](const Cond& cond) {
+    // A success with a body condition needs no JSON reply.
+    const bool body = call.ok_ && std::any_of(call.ok_->begin(), call.ok_->end(), [](const Cond& cond) {
       return !cond.status_ && cond.path_.empty();
     });
-    if (success(call, reply) && (reply.root() != nullptr || empty)) {
+    if (success(call, reply) && (reply.root() != nullptr || body)) {
       return http;
     }
     std::vector<Ack> acknowledgements;
@@ -2015,6 +2020,11 @@ private:
   }
 
   void same_symbol(const Call& call, const json::value* root, const std::string& symbol) const {
+    const auto* word = find_word(call, "symbol");
+    const auto* value = word == nullptr ? nullptr : field(call, root, *word);
+    if (value == nullptr || !value->is_string()) {
+      return;
+    }
     if (const auto said = text(call, root, "symbol"); said && *said != symbol) {
       throw std::runtime_error("the reply is for `" + *said + "`, not `" + symbol + "`");
     }

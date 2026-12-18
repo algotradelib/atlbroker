@@ -186,6 +186,7 @@ fn generated_headers() {
     generate(&out, "edsign", &ed, &[]);
     let mut jwt = edit(&keyed, "name = \"forms\"", "name = \"jwt\"");
     jwt = edit(&jwt, "[quote]\n", "[quote]\nsigned = false\n");
+    jwt = edit(&jwt, "body = \"empty\"", "body = \"any\"");
     jwt.push_str("\n[signing]\nscheme = \"jwt-hs512\"\nkey = \"{login.secret}\"\naccess = \"{login.key}\"\n");
     generate(&out, "jwt", &jwt, &[]);
     let bare = section(

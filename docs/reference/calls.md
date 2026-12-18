@@ -31,7 +31,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `request` | the request's fields, each a template |
 | `body` | where `request` goes: `query`, `json` or `form`; `query` for GET and DELETE and `json` otherwise by default |
 | `response` | what the reply's fields mean ([Replies](replies.md)) |
-| `ok` | the replies that are a success, in place of `[response]`'s; for cancel, `body = "empty"` takes a reply with no body |
+| `ok` | the replies that are a success, in place of `[response]`'s; for cancel, `body = "empty"` takes a reply with no body and `body = "any"` any reply |
 | `refused` | place and cancel: the replies that prove a refusal |
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
