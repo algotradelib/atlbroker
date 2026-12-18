@@ -11,8 +11,9 @@ The format is in development and may change before the first release.
 - [Calls](calls.md): the operations' sections, what each sends, and templates.
 - [Replies](replies.md): how a reply reads, its words, outcomes and refusals, order references and pages.
 - [Diagnostics](diagnostics.md): every error `atlbroker check` reports.
+- [The header](header.md): what `atlbroker build` writes.
 
-`atlbroker reference CHAPTER` prints one chapter: `spec-file`, `calls`, `replies` or `diagnostics`.
+`atlbroker reference CHAPTER` prints one chapter: `spec-file`, `calls`, `replies`, `diagnostics` or `header`.
 
 A section, for a feel of the format:
 

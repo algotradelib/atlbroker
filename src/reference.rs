@@ -5,11 +5,12 @@
 pub const INDEX: &str = include_str!("../docs/reference/README.md");
 
 /// Each chapter of `docs/reference/`, by its file stem.
-pub const CHAPTERS: [(&str, &str); 4] = [
+pub const CHAPTERS: [(&str, &str); 5] = [
     ("spec-file", include_str!("../docs/reference/spec-file.md")),
     ("calls", include_str!("../docs/reference/calls.md")),
     ("replies", include_str!("../docs/reference/replies.md")),
     ("diagnostics", include_str!("../docs/reference/diagnostics.md")),
+    ("header", include_str!("../docs/reference/header.md")),
 ];
 
 /// A chapter's text by its name.

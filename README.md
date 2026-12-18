@@ -6,12 +6,13 @@
 <!-- badges: end -->
 
 Third-party brokers for [algotradelib](https://github.com/algotradelib/algotradelib).
-You describe a broker's API in a TOML file; `atlbroker` checks it and will write a C++ header for the library from it.
+You describe a broker's API in a TOML file; `atlbroker` checks it and writes a C++ header for the library from it.
 
 Status: in development; the format may change before the first release.
 
 ```sh
 atlbroker check api.toml # read and check a spec
+atlbroker build api.toml # write its C++ header
 atlbroker info api.toml # its login fields, options, market and intervals, as JSON
 atlbroker reference # the format reference
 ```

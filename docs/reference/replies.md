@@ -72,6 +72,17 @@ A reply field read as `side`, `order_type`, `time_in_force` or `status` goes thr
 A status is one of `open`, `partially filled`, `filled`, `canceled`, `rejected`, `expired`, `cancel pending`, `replace pending` and `replaced`.
 A listed order's status is read only so: a listing refuses nothing, and a refusal is only an order call's.
 
+A listed order carries:
+
+- its reference, symbol, side and quantity, without which the listing is incomplete;
+- its order type, `limit` or `market`, and its time in force, as their tables give them, otherwise unknown;
+- an unknown session, which the format does not read;
+- its status, unknown for a code its table does not hold; `expired` reads as canceled;
+- its filled quantity, `filled` or `quantity` less `remaining`, otherwise zero;
+- the time it was placed, from `ordered_at` or from `date` and `time`: a time alone is dated today and marked as assumed, and a date alone gives no time.
+
+A field a listing cannot read fails the listing.
+
 ## Refusals
 
 Place and cancel list the replies that prove the broker declined the order, each under a name:
@@ -107,6 +118,10 @@ unique_references = true
 `reference` is made of the words `order_id`, `branch` and `symbol`, each once and `order_id` always, with a separator between two of them, so that a cancel splits it back; `{order_id}` by default.
 `unique_references` states that the broker never reuses a reference in the account, even on a later day; `false` by default.
 
+A part is the reply's field as written, an integer in its decimal digits: `0001` and `1` are two orders, and no spelling stands for another.
+A reference names an order in the account it was placed from, and only that day unless `unique_references` is `true`.
+A part that is empty or holds a separator leaves a reference unreadable: a placement's outcome is then unknown, and a listing is incomplete.
+
 ## Pages
 
 A section of `[paging]` is a rule a call names with `paging`:
@@ -128,9 +143,10 @@ carry = { "headers.next-key" = "headers.next-key" }
 | `absent` | `"last"`: a reply without the `more` field is the last page |
 | `carry` | request fields and the reply fields they are sent back from, such as a cursor |
 | `full_page` | a page of this many rows makes the listing incomplete |
-| `max_pages` | the most pages a listing reads |
+| `max_pages` | the most pages a listing reads; 100 by default |
 
 `headers.NAME` names a header, in a request or a reply.
 With `more`, only a value of `more` with what the next request needs goes on, and only a value of `last`, or a missing field with `absent = "last"`, ends the listing; any other value makes it incomplete.
 Without `more`, a listing goes on while a carried field has a value and ends when none has.
 A listing that is incomplete, or stops at `max_pages` with more offered, is never read as the absence of an order.
+A page's rows are the array where the paths of the call's words meet; a reply without it is incomplete.
