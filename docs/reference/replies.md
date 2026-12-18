@@ -204,7 +204,7 @@ carry = { "headers.next-key" = "headers.next-key" }
 | `before` | bars: `"oldest - 1ms"`, the next page asks for bars before the page's oldest row less the offset, in `ms` or `s`; with `same day` at the end, the listing ends where that is another day |
 | `always` | bars: `true`, pages even when the query does not page through |
 | `cursor` | `"text"`: where another page would be read, a carried body field that is not a JSON string, null or absent fails the read |
-| `ends` | `"partial"`: a cursor missing, empty or repeated, a page that adds no row, or `max_pages` ends the listing with what it has, and a series carries the last cursor |
+| `ends` | `"partial"`: a cursor missing, empty or repeated, a page that adds no row, or `max_pages` ends the listing with what it has, and a series carries the last cursor; with `before`, a bar not older than the last bar kept, on its page too, is read and checked, then left out and not counted, and a short series carries its oldest bar's time |
 
 `headers.NAME` names a header, in a request or a reply.
 A field sent on a page replaces the call's own field of that name, a header whatever its case.

@@ -348,6 +348,8 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         (c.drop_in_progress, "drop_in_progress_"),
         (c.drop_later, "drop_later_"),
         (c.later_fails, "later_fails_"),
+        (c.later_after, "later_after_"),
+        (c.cursor_oldest, "cursor_oldest_"),
         (c.rows_null, "rows_null_"),
         (c.checks.exact, "exact_decimals_"),
         (c.never_adjusted, "never_adjusted_"),

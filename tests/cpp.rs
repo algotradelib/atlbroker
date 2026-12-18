@@ -209,6 +209,7 @@ fn generated_headers() {
     let mut jwt = edit(&keyed, "name = \"forms\"", "name = \"jwt\"");
     jwt = edit(&jwt, "[quote]\n", "[quote]\nsigned = false\n");
     jwt = edit(&jwt, "body = \"empty\"", "body = \"any\"");
+    jwt = edit(&jwt, "later = \"dropped\"", "later = \"fails after\"");
     jwt = edit(
         &jwt,
         "carry = { until = \"last.t\" }\n",
@@ -220,10 +221,12 @@ fn generated_headers() {
     let mut ahead = edit(&forms, "name = \"forms\"", "name = \"ahead\"");
     ahead = edit(&ahead, "max_pages = 3\n", "max_pages = 3\npage_size = 2\n");
     ahead = edit(&ahead, "code = \"code\"\n", "code = \"msg [2000]({}:*)\"\n");
+    // As KIS: a repeat within a page is not out of order.
+    ahead = edit(&ahead, "order = \"newest first\"\n", "");
     ahead = edit(
         &ahead,
         "carry = { until = \"last.t\" }\n",
-        "before = \"oldest - 1s same day\"\nalways = true\n",
+        "before = \"oldest - 1s same day\"\nalways = true\nends = \"partial\"\n",
     );
     ahead = edit(
         &ahead,

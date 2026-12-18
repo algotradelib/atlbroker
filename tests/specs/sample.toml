@@ -76,6 +76,7 @@ host = "data"
 method = "GET"
 path = "/v1/bars"
 paging = "cont"
+cursor = "oldest"
 request = { code = "{symbol}", unit = "{interval}", count = "{count}", until = "{before YYYYMMDDHHmmss?}", adj = "{adjusted}" }
 response.data.rows = { day = "date YYYYMMDD", hm = "time HHmm", o = "open", h = "high", l = "low", c = "close", v = "volume" }
 

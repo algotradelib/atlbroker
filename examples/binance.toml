@@ -55,6 +55,7 @@ path = "/api/v3/klines"
 signed = false
 paging = "klines"
 in_progress = "dropped"
+later = "fails after"
 adjusted = false
 request = { symbol = "{symbol}", interval = "{interval}", endTime = "{before epoch ms?}", limit = "1000" }
 response = { "0" = "time epoch ms", "1" = "open", "2" = "high", "3" = "low", "4" = "close", "5" = "volume", "7" = "traded_value" }

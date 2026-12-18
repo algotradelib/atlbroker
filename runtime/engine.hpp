@@ -355,6 +355,10 @@ struct Call {
   /** @brief Bars: a row stamped after the asked `before`, or now, is dropped; or one at or after a page's sent bound fails. */
   bool drop_later_{false};
   bool later_fails_{false};
+  /** @brief With `later_fails_`, only a bar after the bound fails: the bound is inclusive. */
+  bool later_after_{false};
+  /** @brief Bars: the oldest bar's time is the series' cursor where the last page offered more. */
+  bool cursor_oldest_{false};
   bool never_adjusted_{false};
   bool newest_first_{false};
   /** @brief Rows left out, and the only rows read. */
@@ -1607,7 +1611,7 @@ public:
       if (call.max_count_ > 0 && query.count_ > call.max_count_ && !query.page_through_) {
         refuse("invalid_count", spec_->name_ + " gives at most " + std::to_string(call.max_count_) + " bars a request");
       }
-      const auto cursor = listing(call, values, [&](const json::value& row) {
+      const auto cursor = listing(call, values, [&](const json::value& row) -> std::optional<bool> {
         same_symbol(call, &row, query.instrument_.symbol_);
         if (find_word(call, "currency") != nullptr) {
           // A series has one currency: its first row's.
@@ -1627,12 +1631,17 @@ public:
           throw std::runtime_error("the bars are not newest first");
         }
         older = at;
-        if (call.later_fails_ && sent_before_ && *at >= *sent_before_) {
+        if (
+          call.later_fails_ && sent_before_ && (*at > *sent_before_ || (!call.later_after_ && *at == *sent_before_))
+        ) {
           throw std::runtime_error("a bar is at or after the time asked before");
         }
         const auto end = call.close_stamp_ ? *at : *at + length;
+        // Walking back in part, a dropped bar counts nothing, as a repeat.
+        const auto* paging = call.paging_ ? &*call.paging_ : nullptr;
+        const bool walking = paging != nullptr && paging->partial_ && paging->back_;
         if ((call.drop_in_progress_ && end > now_()) || (call.drop_later_ && *at > latest)) {
-          return false;
+          return walking ? std::nullopt : std::optional<bool>(false);
         }
         bar.timestamp_ = *at;
         const auto* open = find_word(call, "open");
@@ -1645,6 +1654,10 @@ public:
         bar.close_ = required(call, &row, "close");
         bar.volume_ = required(call, &row, "volume");
         bar.traded_value_ = number(call, &row, "traded_value");
+        // A bar not older than the last kept is a join's repeat.
+        if (walking && !out.bars_.empty() && bar.timestamp_ >= out.bars_.back().timestamp_) {
+          return std::nullopt;
+        }
         out.bars_.push_back(bar);
         values.left_ = static_cast<long long>(wanted - std::min(out.bars_.size(), wanted));
         return out.bars_.size() >= wanted;
@@ -1667,8 +1680,15 @@ public:
       if (currency) {
         out.currency_ = atl::Currency(*currency);
       }
+      const auto oldest = out.bars_.empty() ?
+        std::nullopt :
+        std::optional<std::string>(atl::format_iso8601_utc(out.bars_.front().timestamp_));
       if (call.paging_ && call.paging_->partial_) {
-        out.next_cursor_ = cursor;
+        // Walking back, a short series resumes from its oldest bar.
+        out.next_cursor_ = !call.paging_->back_ ? cursor : out.bars_.size() < wanted ? oldest : std::nullopt;
+      }
+      if (call.cursor_oldest_ && offered_) {
+        out.next_cursor_ = oldest;
       }
       out.received_at_ = now_();
       return out;
@@ -2085,6 +2105,19 @@ private:
 
   /** The words a placement sends, each mapped and in a field it sends, or a refusal before sending. */
   void check_placement(const Call& call, const atl::OrderRequest& order, const Values& values) const {
+    // An instruction no word sends is refused, never dropped.
+    if (order.trigger_price_) {
+      refuse("invalid_trigger_price", spec_->name_ + " sends no trigger price");
+    }
+    if (order.client_order_id_) {
+      refuse("client_order_id_unsupported", spec_->name_ + " sends no client order id");
+    }
+    if (order.notional_) {
+      refuse("unsupported_notional", spec_->name_ + " sends orders sized by quantity only");
+    }
+    if (order.session_ != atl::OrderSession::REGULAR) {
+      refuse("session_unsupported", spec_->name_ + " sends regular-session orders only");
+    }
     const auto& side = values.side_;
     bool sided = false;
     bool typed = false;
@@ -3385,6 +3418,7 @@ private:
     std::vector<std::string> seen;
     std::optional<std::string> cursor;
     const auto* paging = call.paging_ ? &*call.paging_ : nullptr;
+    offered_ = false;
     for (int page = 0;; ++page) {
       std::vector<std::pair<std::string, std::string>> extra;
       if (paging != nullptr) {
@@ -3460,8 +3494,13 @@ private:
         if (any(call.fail_)) {
           throw std::runtime_error("a row of " + call.name_ + " is one it cannot read");
         }
+        // A row the caller leaves out does not count.
+        const std::optional<bool> took = take(row);
+        if (!took) {
+          continue;
+        }
         ++taken;
-        enough = take(row) || enough;
+        enough = *took || enough;
       }
       std::vector<std::pair<std::string, std::string>> next;
       bool complete = paging != nullptr && !paging->carry_.empty();
@@ -3487,6 +3526,11 @@ private:
         } else {
           complete = false;
         }
+      }
+      if (paging != nullptr && paging->more_) {
+        const auto flag = reply.text(paging->more_->path_, true);
+        const auto& more = paging->more_->values_;
+        offered_ = flag && std::find(more.begin(), more.end(), *flag) != more.end();
       }
       // A partial series carries this page's cursor, none where it has none or adds no row.
       cursor = complete && taken > 0 ? std::optional<std::string>(next.front().second) : std::nullopt;
@@ -3541,7 +3585,7 @@ private:
       ) {
         return cursor;
       }
-      if (paging->partial_ && !complete && !numbered) {
+      if (paging->partial_ && !complete && !numbered && !paging->back_) {
         return cursor;
       }
       if (paging->back_) {
@@ -3587,6 +3631,8 @@ private:
   Values current_;
   /** @brief The instant the last request sent for `before`, as sent, its clock fallback included. */
   mutable std::optional<std::chrono::system_clock::time_point> sent_before_;
+  /** @brief Whether the last page a listing read offered another, with what to ask for it. */
+  bool offered_{false};
 };
 
 } // namespace engine

@@ -42,7 +42,8 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `signed` | `false` for a public call that [`[signing]`](spec-file.md#signing) leaves unsigned |
 | `stamp` | bars: `open` or `close`, the time a bar is stamped at; `open` by default |
 | `in_progress` | bars: `dropped` leaves out a bar whose period has not ended |
-| `later` | bars: `dropped` leaves out a bar stamped after the asked `before`, or after the call's time without one; `fails` fails a page with a bar at or after the `before` its request sends, as sent, its clock fallback included, the latest where it sends several |
+| `later` | bars: `dropped` leaves out a bar stamped after the asked `before`, or after the call's time without one; `fails` fails a page with a bar at or after the `before` its request sends, as sent, its clock fallback included, the latest where it sends several; `fails after`, with a bar after it |
+| `cursor` | bars: `"oldest"`, the oldest bar's time is the series' cursor where the last page read flags more, even with the count met or no key to carry |
 | `adjusted` | bars: `false` where the broker never adjusts them, whatever is asked |
 | `order` | bars: `newest first`, or the read fails, each row checked before any is dropped |
 | `skip` | bars, holdings and the two listings: rows left out, by their fields, as `{ date = "" }`, and by a `compare` as in `status`; skipped rows still count toward a full page |
@@ -66,6 +67,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `before` | place: reads made before placing ([Reads before placing](#reads-before-placing)) |
 
 A `json` body is an object of strings, in the order of `request`; a `query` or `form` body is percent-encoded.
+A placement with a trigger price, a client order id, a notional amount or a session other than the regular one is refused before sending, as `invalid_trigger_price`, `client_order_id_unsupported`, `unsupported_notional` or `session_unsupported`: no word sends them.
 
 ## Reads before placing
 

@@ -76,6 +76,10 @@ headers = { api-id = "ka10081" }
 request = { stk_cd = "{symbol}", base_dt = "{before YYYYMMDD or today}", upd_stkpc_tp = "{adjusted}" }
 response.stk_dt_pole_chart_qry = { dt = "date YYYYMMDD", open_pric = "open unsigned optional", high_pric = "high unsigned", low_pric = "low unsigned", cur_prc = "close unsigned", trde_qty = "volume unsigned", trde_prica = "traded_value unsigned" }
 
+# A daily series resumes from its oldest bar where Kiwoom offers more.
+[bars."1d"]
+cursor = "oldest"
+
 [bars."1m"]
 doc = "ka10080"
 headers = { api-id = "ka10080" }

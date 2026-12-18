@@ -108,9 +108,12 @@ pub struct Call {
     pub close_stamp: bool,
     pub drop_in_progress: bool,
     /// Bars: `later = "dropped"`, a row stamped after the asked `before`, or the call's time, is left out;
-    /// `later = "fails"`, a row at or after the time a page's request sends fails the read.
+    /// `later = "fails"`, a row at or after the time a page's request sends fails the read; `"fails after"`, one after it.
     pub drop_later: bool,
     pub later_fails: bool,
+    pub later_after: bool,
+    /// Bars: `cursor = "oldest"`, the oldest bar's time is the series' cursor where the last page offered more.
+    pub cursor_oldest: bool,
     pub never_adjusted: bool,
     pub newest_first: bool,
     /// Rows left out.
@@ -292,7 +295,15 @@ impl Reader<'_> {
             known.push("status");
         }
         if op == Some(Op::Bars) {
-            known.extend(["stamp", "in_progress", "later", "adjusted", "order", "max_count"]);
+            known.extend([
+                "stamp",
+                "in_progress",
+                "later",
+                "adjusted",
+                "order",
+                "max_count",
+                "cursor",
+            ]);
         }
         if op == Some(Op::Instrument) {
             known.push("require");
@@ -333,6 +344,8 @@ impl Reader<'_> {
             drop_in_progress: false,
             drop_later: false,
             later_fails: false,
+            later_after: false,
+            cursor_oldest: false,
             never_adjusted: false,
             newest_first: false,
             skip: None,
@@ -580,10 +593,11 @@ impl Reader<'_> {
                     let (choices, flag): (&[&str], &mut bool) = match e.key.as_str() {
                         "stamp" => (&["open", "close"], &mut call.close_stamp),
                         "in_progress" => (&["dropped"], &mut call.drop_in_progress),
-                        "later" if matches!(&e.value.kind, Kind::Str(s) if s == "fails") => {
-                            (&["fails"], &mut call.later_fails)
+                        "later" if matches!(&e.value.kind, Kind::Str(s) if s.starts_with("fails")) => {
+                            call.later_after = matches!(&e.value.kind, Kind::Str(s) if s == "fails after");
+                            (&["fails", "fails after"], &mut call.later_fails)
                         }
-                        "later" => (&["dropped", "fails"], &mut call.drop_later),
+                        "later" => (&["dropped", "fails", "fails after"], &mut call.drop_later),
                         _ => (&["newest first"], &mut call.newest_first),
                     };
                     match self.str_of(&e.value, &what) {
@@ -597,6 +611,10 @@ impl Reader<'_> {
                         None => {}
                     }
                 }
+                "cursor" => match self.str_of(&e.value, &what) {
+                    Some("oldest") => call.cursor_oldest = true,
+                    _ => self.error(Code::BadValue, format!("{what} is \"oldest\""), e.value.span, "here"),
+                },
                 "signed" => match e.value.kind {
                     Kind::Bool(false) => call.unsigned = true,
                     _ => self.error(

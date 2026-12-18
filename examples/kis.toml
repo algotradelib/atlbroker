@@ -142,6 +142,7 @@ path = "/uapi/domestic-stock/v1/trading/order-cash"
 headers = { tr_id = { real = { buy = "TTTC0012U", sell = "TTTC0011U" }, demo = { buy = "VTTC0012U", sell = "VTTC0011U" } } }
 request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", PDNO = "{symbol}", ORD_DVSN = "{order_type}", ORD_QTY = "{quantity}", ORD_UNPR = "{price or 0}", EXCG_ID_DVSN_CD = { real = "{venue?}" } }
 response.output = { ODNO = "order_id", KRX_FWDG_ORD_ORGNO = "branch" }
+ok = { rt_cd = "0", "output.ODNO" = { is = "text" }, "output.KRX_FWDG_ORD_ORGNO" = { is = "text" }, "output.ORD_TMD" = ["", { is = "text" }] }
 decimals = { quantity = 0, price = 0 }
 exact_decimals = true
 refuse = { real = ["market day NXT"], demo = ["NXT", "COMBINED"] }

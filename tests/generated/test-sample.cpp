@@ -871,6 +871,50 @@ TEST_CASE("an order's numbers venue and login are checked before sending", "[cal
   auto routed = limit("10", "101.5");
   routed.venue_ = atl::Venue::NXT;
   CHECK(refused(routed));
+  // Straight to the client, past the session's own guards.
+  atl::adapter::BasicBroker<strict::Operations> direct(
+    strict::Operations(
+      settings,
+      [script](const auto& request) {
+        return script->answer(request);
+      },
+      [script] {
+        return script->now_;
+      }
+    ),
+    noon
+  );
+  const auto unsent = [&](auto set, const char* code) {
+    auto instructed = limit("10", "101.5");
+    set(instructed);
+    const auto result = direct.place(instructed);
+    REQUIRE(!result);
+    CHECK(result.error().broker_code_ == code);
+  };
+  unsent(
+    [](atl::OrderRequest& o) {
+      o.trigger_price_ = atl::Decimal64::parse("100");
+    },
+    "invalid_trigger_price"
+  );
+  unsent(
+    [](atl::OrderRequest& o) {
+      o.client_order_id_ = "c1";
+    },
+    "client_order_id_unsupported"
+  );
+  unsent(
+    [](atl::OrderRequest& o) {
+      o.notional_ = atl::Decimal64::parse("1000");
+    },
+    "unsupported_notional"
+  );
+  unsent(
+    [](atl::OrderRequest& o) {
+      o.session_ = atl::OrderSession::PRE_MARKET;
+    },
+    "session_unsupported"
+  );
   const auto none = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 0));
   REQUIRE(!none);
   CHECK(none.error().broker_code_ == "invalid_count");
@@ -1315,7 +1359,10 @@ TEST_CASE("a reference is composed of its parts as written and splits back for a
   CHECK(script->sent_[3].target_ == "/v1/orders/0001?org_no=B1&code=AAPL&qty=0");
 }
 
-TEST_CASE("a header flag pages on with what it carries and ends only on a last flag", "[pages]") {
+TEST_CASE(
+  "a header flag pages on with what it carries and ends only on a last flag and bars resume where it offers more",
+  "[pages]"
+) {
   auto script = std::make_shared<Script>();
   auto client = sample_client(script);
   script->add(200, page({row("1", "AAPL")}), {{"Cont-YN", "Y"}, {"Next-Key", "K1"}});
@@ -1340,6 +1387,13 @@ TEST_CASE("a header flag pages on with what it carries and ends only on a last f
   CHECK(incomplete(client->working_orders()));
   script->add(200, R"({"result":"0","data":{}})");
   CHECK(incomplete(client->working_orders()));
+  const std::string minute = R"({"day":"20260302","hm":"0930","o":"1","h":"2","l":"1","c":"2","v":"5"})";
+  script->add(200, page({minute}), {{"cont-yn", "Y"}});
+  script->add(200, page({minute}), {{"cont-yn", "N"}});
+  const auto resumable = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1));
+  REQUIRE(resumable);
+  CHECK(resumable.value().next_cursor_ == std::optional<std::string>("2026-03-02T14:30:00Z"));
+  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)).value().next_cursor_);
 
   auto other = std::make_shared<Script>();
   other->add(200, page({row("1", "AAPL")}), {{"cont-yn", "X"}});
@@ -1447,7 +1501,7 @@ TEST_CASE(
   CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
 }
 
-TEST_CASE("bars always page back and stop at the day asked and a short page ends a listing", "[pages]") {
+TEST_CASE("bars always page back past repeats and stop at the day asked and a short page ends a listing", "[pages]") {
   auto script = std::make_shared<Script>();
   script->add(
     200,
@@ -1461,9 +1515,30 @@ TEST_CASE("bars always page back and stop at the day asked and a short page ends
   CHECK(series.value().bars_.size() == 2);
   REQUIRE(client->order_history(day, day));
   CHECK(script->sent_.size() == 2);
+  const auto at = epoch_ms(script->now_);
+  const auto bar = [&](int minute) {
+    return R"({"t":)" + std::to_string(at - minute * 60000) + R"(,"o":"1","h":"2","l":"1","c":"2","v":"5"})";
+  };
+  script->add(200, R"({"rows":[)" + bar(2) + "]}");
+  script->add(200, R"({"rows":[)" + bar(2) + "," + bar(3) + "," + bar(3) + "]}");
+  script->add(200, R"({"rows":[)" + bar(4) + "]}");
+  const auto walked = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 3));
+  REQUIRE(walked);
+  CHECK(walked.value().bars_.size() == 3);
+  CHECK(!walked.value().next_cursor_);
+  script->add(200, R"({"rows":[)" + bar(2) + "]}");
+  auto unreadable = bar(2);
+  script->add(200, R"({"rows":[)" + unreadable.replace(unreadable.find(R"("c":"2")"), 7, R"("c":"x")") + "]}");
+  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2)));
+  script->add(200, R"({"rows":[)" + bar(0) + "," + bar(2) + "]}");
+  script->add(200, R"({"rows":[)" + bar(0) + "," + bar(2) + "]}");
+  const auto short_series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 3));
+  REQUIRE(short_series);
+  CHECK(short_series.value().bars_.size() == 1);
+  CHECK(short_series.value().next_cursor_ == std::optional<std::string>("2026-03-02T15:58:00Z"));
 }
 
-TEST_CASE("a partial series ends at a repeated cursor and returns it", "[pages]") {
+TEST_CASE("a partial series ends at a repeated cursor and returns it and fails a bar after its bound", "[pages]") {
   auto script = std::make_shared<Script>();
   auto client = signed_client<jwt::Operations, jwt::Config>(script, "S3CRET");
   const auto at = epoch_ms(script->now_);
@@ -1481,6 +1556,10 @@ TEST_CASE("a partial series ends at a repeated cursor and returns it", "[pages]"
   const auto met = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2));
   REQUIRE(met);
   CHECK(met.value().next_cursor_ == std::optional<std::string>("c9"));
+  script->add(200, R"({"next":"c1","rows":[)" + bar(0) + "]}");
+  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
+  script->add(200, R"({"rows":[{"t":)" + std::to_string(at - 1000) + R"(,"o":"1","h":"2","l":"1","c":"2","v":"5"}]})");
+  CHECK(client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
 }
 
 // The words the library's types hold, on a KR market.
