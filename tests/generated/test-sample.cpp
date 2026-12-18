@@ -501,7 +501,10 @@ TEST_CASE("the page cap with a next page offered is incomplete", "[listings]") {
   auto script = std::make_shared<Script>();
   auto client = sample_client(script);
   for (const char* next : {"c1", "c2", "c3"}) {
-    script->add(200, page({}, std::string(R"("more":"Y","next":")") + next + R"(",)"));
+    script->add(
+      200,
+      page({row(next == std::string("c1") ? "1" : "2", "AAPL")}, std::string(R"("more":"Y","next":")") + next + R"(",)")
+    );
   }
   const auto history = client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2});
   REQUIRE(!history);
@@ -513,8 +516,8 @@ TEST_CASE("the page cap with a next page offered is incomplete", "[listings]") {
 TEST_CASE("a repeated cursor is incomplete", "[listings]") {
   auto script = std::make_shared<Script>();
   auto client = sample_client(script);
-  script->add(200, page({}, R"("more":"Y","next":"c1",)"));
-  script->add(200, page({}, R"("more":"Y","next":"c1",)"));
+  script->add(200, page({row("1", "AAPL")}, R"("more":"Y","next":"c1",)"));
+  script->add(200, page({row("2", "AAPL")}, R"("more":"Y","next":"c1",)"));
   const auto history = client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2});
   REQUIRE(!history);
   CHECK(history.error().broker_code_ == "incomplete_listing");
@@ -728,7 +731,7 @@ TEST_CASE("a reply that is not the container the spec reads fails the read", "[r
 TEST_CASE("a carried field replaces the request field of its name", "[listings]") {
   auto script = std::make_shared<Script>();
   auto client = connect<Edge>(script);
-  script->add(200, page({}, R"("more":"Y","next":"c1",)"));
+  script->add(200, page({row("1", "AAPL")}, R"("more":"Y","next":"c1",)"));
   script->add(200, page({}, R"("more":"N",)"));
   REQUIRE(client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2}));
   REQUIRE(script->sent_.size() == 2);
@@ -771,6 +774,9 @@ TEST_CASE("holdings cover the whole holding only where the spec says so", "[hold
   using Coverage = atl::SellableBasis::Coverage;
   CHECK(stated.value().sellable_basis_.coverage_ == Coverage::WHOLE_HOLDING);
   CHECK(unstated.value().sellable_basis_.coverage_ == Coverage::UNESTABLISHED);
+  using Resting = atl::SellableBasis::RestingTreatment;
+  CHECK(stated.value().sellable_basis_.resting_ == Resting::DEDUCT);
+  CHECK(unstated.value().sellable_basis_.resting_ == Resting::UNESTABLISHED);
 }
 
 TEST_CASE("a token is renewed five minutes before it expires", "[before dispatch]") {
@@ -1190,7 +1196,9 @@ TEST_CASE("a jwt carries the access key a fresh nonce and the fields hash and a 
   CHECK(client->cancel("1"));
 }
 
-TEST_CASE("a refusal states its category and an opposing order and a code or a bad body leaves it", "[forms]") {
+TEST_CASE(
+  "a refusal states its category and an opposing order and a code or a bad body without one leaves it", "[forms]"
+) {
   auto script = std::make_shared<Script>();
   auto client = forms_client(script);
   script->add(401, "<html>");
@@ -1204,7 +1212,7 @@ TEST_CASE("a refusal states its category and an opposing order and a code or a b
   const auto acknowledged = client->place(buy());
   const auto declined = client->place(buy());
   REQUIRE(!login);
-  CHECK(login.error().category_ == atl::ErrorCategory::HTTP);
+  CHECK(login.error().category_ == atl::ErrorCategory::AUTHENTICATION);
   CHECK(login.error().http_status_ == 401);
   REQUIRE(!opposite);
   CHECK(opposite.error().opposing_order_pending_);
@@ -1222,6 +1230,10 @@ TEST_CASE("a refusal states its category and an opposing order and a code or a b
   const auto slow = client->place(buy());
   REQUIRE(!slow);
   CHECK(slow.error().category_ == atl::ErrorCategory::RATE_LIMIT);
+  script->add(409, "<html>");
+  const auto unread = client->place(buy());
+  REQUIRE(!unread);
+  CHECK(unread.error().category_ == atl::ErrorCategory::HTTP);
 }
 
 TEST_CASE("a refusal may hold in one environment or by a field's kind and throttling reads before login", "[forms]") {
@@ -1696,4 +1708,86 @@ TEST_CASE("reads before placing hold or refuse the order unsent", "[forms]") {
   REQUIRE(!lost);
   CHECK(!lost.error().reached_broker_);
   CHECK(script->sent_.size() == 11);
+}
+
+TEST_CASE("rows are unique before skip required failed compared and read by their own status field", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  script->add(
+    200,
+    R"({"rows":[{"asset":"MSFT","free":"0"},{"asset":"AAPL","free":"2","unit":"KRW","avg":"5"},)"
+    R"({"asset":"IBM","free":"1","unit":"USD","avg":"7"}]})"
+  );
+  const auto held = client->holdings();
+  REQUIRE(held);
+  REQUIRE(held.value().positions_.size() == 2);
+  CHECK(held.value().positions_[0].average_purchase_price_ == atl::Decimal64::parse("5"));
+  CHECK(held.value().positions_[1].average_purchase_price_ == atl::Decimal64());
+  for (
+    const char* rows :
+    {R"([{"asset":"KRW","free":"1"},{"asset":"KRW","free":"1"}])", R"([{"asset":"SHRT","free":"1"}])",
+      R"([{"free":"1"}])", R"([{"asset":"AAPL","locked":"1"}])"}
+  ) {
+    script->add(200, std::string(R"({"rows":)") + rows + "}");
+    CHECK(!client->holdings());
+  }
+
+  const std::string order = R"("code":"AAPL","lbl":"BUY","ord":"00","tif":"G","st":"done","qty":"5")";
+  script->add(200, R"({"rows":[{"id":"1",)" + order + R"(,"amt":"9","status":"R"}]})");
+  script->add(200, R"({"rows":[{"id":"1",)" + order + R"(},{"id":"1",)" + order + "}]}");
+  const auto day = atl::Date{2026, 3, 2};
+  const auto history = client->order_history(day, day);
+  REQUIRE(history);
+  REQUIRE(history.value().orders_.size() == 1);
+  CHECK(history.value().orders_[0].status_ == atl::OrderStatus::REJECTED);
+  CHECK(history.value().orders_[0].order_amount_ == atl::Decimal64::parse("9"));
+  CHECK(!client->order_history(day, day));
+}
+
+TEST_CASE("an envelope reads a later code field and may lack its success field", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  script->add(200, R"({"rc":"1","data":[{"code":"XAAPL","last":"1","cur":"USD"}]})");
+  script->add(400, R"({"err":"E7"})");
+  CHECK(!client->quote(us("AAPL")));
+  const auto refused = client->quote(us("AAPL"));
+  REQUIRE(!refused);
+  CHECK(refused.error().broker_code_ == "E7");
+  script->add(200, R"({"data":[{"code":"XAAPL","last":"1","cur":"USD"}]})");
+  CHECK(client->quote(us("AAPL")));
+
+  auto other = std::make_shared<Script>();
+  auto forms = forms_client(other);
+  other->add(200, R"({"data":[]})");
+  const auto empty = forms->quote(us("AAPL"));
+  REQUIRE(!empty);
+  CHECK(empty.error().category_ == atl::ErrorCategory::PROTOCOL);
+  CHECK(empty.error().message_.find("not what the spec reads") != std::string::npos);
+}
+
+TEST_CASE("a token refusal keeps its status and code and a read refused by login drops the token", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->token_ = reply(403, R"({"result":"9","error":{"code":"T1"}})");
+  const auto refused = client->quote(us("AAPL"));
+  REQUIRE(!refused);
+  CHECK(!refused.error().reached_broker_);
+  CHECK(refused.error().http_status_ == 403);
+  CHECK(refused.error().broker_code_ == "T1");
+  script->token_ = reply(200, R"({"access_token":"T","expires_in":3600})");
+  script->add(401, R"({"result":"9"})");
+  script->add(200, R"({"result":"0","data":{"last":"1","at":"2026-03-02T15:00:00Z"}})");
+  CHECK(!client->quote(us("AAPL")));
+  CHECK(script->sent_.size() == 1);
+  CHECK(script->tokens_ == 2);
+  REQUIRE(client->quote(us("AAPL")));
+  CHECK(script->tokens_ == 3);
+  script->add(200, page({}), {{"cont-yn", "Y"}, {"next-key", "K1"}});
+  const auto empty = client->working_orders();
+  REQUIRE(!empty);
+  CHECK(empty.error().broker_code_ == "incomplete_listing");
 }

@@ -30,6 +30,8 @@ pub enum Form {
     OrFilled,
     UnlessZero,
     UnlessField(String),
+    /// `when FIELD=VALUE`: absent unless the row's field is that text.
+    WhenField(String),
     Add(String),
     Strip(String),
 }
@@ -37,6 +39,7 @@ pub enum Form {
 /// The words read as numbers.
 pub const NUMBERS: &[Word] = &[
     "price",
+    "amount",
     "volume",
     "open",
     "high",
@@ -114,6 +117,7 @@ pub fn words(op: Option<Op>) -> &'static [Word] {
         "status",
         "quantity",
         "price",
+        "amount",
         "filled",
         "remaining",
         "rejected",
@@ -264,14 +268,16 @@ impl Reader<'_> {
                         }
                         if let Some((word, format, form)) = self.word(&parts.join(" "), node.span, op) {
                             let allowed = match presence {
-                                Some(true) => ["symbol", "expires_in", "expires_at"].contains(&word),
+                                Some(true) => {
+                                    ["symbol", "expires_in", "expires_at"].contains(&word) || NUMBERS.contains(&word)
+                                }
                                 Some(false) => word == "open",
                                 None => true,
                             };
                             if !allowed {
                                 self.error(
                                     Code::BadValue,
-                                    "`required` is for symbol, expires_in and expires_at, and `optional` for open",
+                                    "`required` is for symbol, expires_in, expires_at and number words, and `optional` for open",
                                     node.span,
                                     "here",
                                 );
@@ -362,6 +368,13 @@ impl Reader<'_> {
                         .is_some_and(|c| c.split_once('=').is_some_and(|(k, _)| !k.is_empty())) =>
             {
                 Some(Form::UnlessField(f["unless ".len()..].to_string()))
+            }
+            Some(f)
+                if numeric
+                    && f.strip_prefix("when ")
+                        .is_some_and(|c| c.split_once('=').is_some_and(|(k, _)| !k.is_empty())) =>
+            {
+                Some(Form::WhenField(f["when ".len()..].to_string()))
             }
             Some(f) if word == "symbol" && f.matches("{}").count() == 1 => Some(match f.strip_prefix("from ") {
                 Some(strip) => Form::Strip(strip.to_string()),

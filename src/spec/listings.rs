@@ -195,6 +195,14 @@ impl Reader<'_> {
                     }
                 }
             }
+            if p.request.iter().any(|f| f.next == "+1") && p.page_size.is_none() && p.more.is_none() {
+                self.error(
+                    Code::MissingKey,
+                    format!("{section} counts pages up, so it needs `page_size` or `more`: how a listing knows its last page"),
+                    e.key_span,
+                    "this rule",
+                );
+            }
             if p.more.is_some() && p.request.is_empty() && p.carry.is_empty() {
                 self.error(
                     Code::NoNextPage,

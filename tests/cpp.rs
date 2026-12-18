@@ -164,6 +164,7 @@ fn generated_headers() {
         "side = { BUY = \"buy\" }",
     );
     variant = edit(&variant, "sellable = \"whole holding\"\n", "");
+    variant = edit(&variant, "sellable = \"sellable\", ", "");
     variant = section(
         &variant,
         "order_history",
@@ -245,7 +246,7 @@ fn generated_headers() {
     strict = edit(
         &strict,
         "qty = \"quantity\", at = \"ordered_at epoch ms\" }\n",
-        "qty = \"quantity or filled\", done = \"filled\", left = \"remaining\", cx = \"status\", hm = \"time HHmmss\" }\nkeep = { st = \"done\" }\nrows = \"optional\"\nmax_days = 1\nstatus = [{ cx = \"X\", is = \"cancel rejected\" }, { read = \"cx\" }, { compare = \"filled > 0, remaining = 0\", is = \"filled\" }, { compare = \"filled > 0\", is = \"partially filled\" }, { is = \"open\" }]\n",
+        "qty = \"quantity or filled\", amt = \"amount when ord=00\", done = \"filled\", left = \"remaining\", cx = \"status\", hm = \"time HHmmss\" }\nkeep = { st = \"done\" }\nrows = \"optional\"\nmax_days = 1\nstatus = [{ cx = \"X\", is = \"cancel rejected\" }, { read = \"cx\" }, { compare = \"filled > 0, remaining = 0\", is = \"filled\" }, { compare = \"filled > 0\", is = \"partially filled\" }, { is = \"open\" }]\n",
     );
     strict = edit(&strict, "[values]\n", "[values]\ncx = { C = \"canceled\" }\n");
     strict = edit(
@@ -284,6 +285,32 @@ fn generated_headers() {
         &strict,
         "unique = \"symbol\"\n",
         "unique = \"symbol\"\nkeep = { symbol = \"valid\" }\n",
+    );
+    strict = edit(
+        &strict,
+        "keep = { symbol = \"valid\" }\n",
+        "keep = { symbol = \"valid\", compare = \"quantity > 0\" }\nrequire = { asset = { is = \"text\" } }\nfail = { asset = \"SHRT\" }\n",
+    );
+    strict = edit(
+        &strict,
+        "free = [\"sellable\", \"quantity\"], locked = \"quantity\" }",
+        "free = [\"sellable required\", \"quantity\"], locked = \"quantity\", avg = \"average_price when unit=KRW\" }",
+    );
+    strict = edit(
+        &strict,
+        "keep = { st = \"done\" }\n",
+        "keep = { st = \"done\" }\nunique = \"reference\"\nrequire = [{ st = { is = \"text\" } }, { id = \"0\" }]\n",
+    );
+    strict = edit(
+        &strict,
+        "status = [{ cx = \"X\"",
+        "status = [{ status = \"R\", is = \"rejected\" }, { cx = \"X\"",
+    );
+    strict = edit(&strict, "code = \"code\"\n", "code = [\"code\", \"err\"]\n");
+    strict = edit(
+        &strict,
+        "ok = { status = \"2xx\" }\n",
+        "ok = { status = \"2xx\", rc = [\"0\", { is = \"absent\" }] }\n",
     );
     generate(&out, "strict", &strict, &[]);
     // Reads before placing.

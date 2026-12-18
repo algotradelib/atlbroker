@@ -146,6 +146,7 @@ pub fn read(root: &Node, source: &str) -> Result<Spec, Vec<Diag>> {
         source,
         prefix,
         diags: vec![],
+        rows: false,
     };
     let spec = r.spec(block, anchor);
     // A case reads its call's keys again: what they get wrong is reported once.
@@ -167,6 +168,8 @@ pub(crate) struct Reader<'s> {
     pub source: &'s str,
     pub prefix: &'static str,
     pub diags: Vec<Diag>,
+    /// Reading a row's conditions, where `status` is a field.
+    pub rows: bool,
 }
 
 impl Reader<'_> {

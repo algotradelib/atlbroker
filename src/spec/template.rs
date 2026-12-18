@@ -442,6 +442,7 @@ mod tests {
             source: &source,
             prefix: "",
             diags: vec![],
+            rows: false,
         };
         let t = r.template(&root.get("v").unwrap().value, "v");
         (t, r.diags.iter().map(|d| d.code).collect())
@@ -473,6 +474,7 @@ mod tests {
             source,
             prefix: "",
             diags: vec![],
+            rows: false,
         };
         r.template(&root.get("v").unwrap().value, "v");
         assert_eq!(&source[r.diags[0].span.start..r.diags[0].span.end], "{symbl}");

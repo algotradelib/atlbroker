@@ -75,8 +75,9 @@ enum class Format {
   /** @brief A listed order's quantity: the filled quantity where the field is absent. */
   OR_FILLED,
   UNLESS_ZERO,
-  /** @brief Absent where the row's field, before `=` in the pattern, is the text after it. */
+  /** @brief Absent where the row's field, before `=` in the pattern, is the text after it, or with `WHEN_FIELD` is not. */
   UNLESS_FIELD,
+  WHEN_FIELD,
   ADD,
   STRIP,
 };
@@ -230,6 +231,8 @@ struct Refusal {
   atl::ErrorCategory category_{atl::ErrorCategory::INVALID_ARGUMENT};
   /** @brief An order of the other side waits. */
   bool opposing_{false};
+  /** @brief `as` states the category, kept for a reply that cannot be read. */
+  bool stated_{false};
 };
 
 /** @brief A reply field read as a word. */
@@ -335,8 +338,11 @@ struct Call {
   /** @brief Rows left out, and the only rows read. */
   std::optional<Pred> skip_;
   std::optional<Pred> keep_;
-  /** @brief The word no two rows of a listing may share. */
+  /** @brief The word no two rows of a listing may share, or `reference`. */
   std::string unique_;
+  /** @brief Every row holds one of these, and no kept row holds one of these, or the read fails. */
+  std::vector<Pred> require_;
+  std::vector<Pred> fail_;
   /** @brief A reply without rows is an empty page. */
   bool rows_optional_{false};
   /** @brief Order history: the most dates one request covers; 0 for no limit. */
@@ -356,6 +362,9 @@ struct Call {
     std::string read_;
   };
   std::vector<StatusRule> status_;
+  /** @brief Number words compared, beside `skip_` and `keep_`. */
+  std::vector<StatusRule::Compare> skip_compare_;
+  std::vector<StatusRule::Compare> keep_compare_;
   /** @brief A public call, never signed. */
   bool unsigned_{false};
   /** @brief Place: the most decimals of the quantity and of the price, -1 for any; the price on the price rule. */
@@ -448,6 +457,8 @@ struct Spec {
   std::string code_;
   /** @brief The code inside the field's text, between the text before `{}` and the text after. */
   std::string code_pattern_;
+  /** @brief Fields and their patterns read in order where `code_` gives no code. */
+  std::vector<std::pair<std::string, std::string>> codes_;
   std::string message_;
   std::vector<Pred> unauthorized_;
   std::vector<Pred> rate_limited_;
@@ -858,8 +869,14 @@ using Lookup = std::function<std::optional<std::string>(std::string_view)>;
 
 inline std::optional<std::string> text_of(const json::value& value);
 
-/** @brief A field at a dotted path: object keys, array indexes, and `name[first|last field=value]` row picks. */
-inline Found find(const json::value* root, std::string_view path, const json::value*& out, const Lookup& lookup = {}) {
+/**
+ * @brief A field at a dotted path: object keys, array indexes, and `name[first|last field=value]` row picks.
+ * @param past Set where an index is past the array's end, which is absent.
+ */
+inline Found find(
+  const json::value* root, std::string_view path, const json::value*& out, const Lookup& lookup = {},
+  bool* past = nullptr
+) {
   out = nullptr;
   if (root == nullptr) {
     return Found::LEFT;
@@ -877,6 +894,9 @@ inline Found find(const json::value* root, std::string_view path, const json::va
     if (!key.empty() && at->is_array() && key.find_first_not_of("0123456789") == std::string_view::npos) {
       const auto index = std::stoul(std::string(key));
       if (index >= at->as_array().size()) {
+        if (past != nullptr) {
+          *past = true;
+        }
         return Found::ABSENT;
       }
       at = &at->as_array()[index];
@@ -1407,7 +1427,8 @@ public:
         bar.timestamp_ = *at;
         const auto* open = find_word(call, "open");
         const bool may_lack = open != nullptr &&
-          (open->optional_ || open->format_ == Format::UNLESS_FIELD || open->format_ == Format::UNLESS_ZERO);
+          (open->optional_ || open->format_ == Format::UNLESS_FIELD || open->format_ == Format::WHEN_FIELD ||
+            open->format_ == Format::UNLESS_ZERO);
         bar.open_ = may_lack ? number(call, &row, "open") : required(call, &row, "open");
         bar.high_ = required(call, &row, "high");
         bar.low_ = required(call, &row, "low");
@@ -1466,7 +1487,9 @@ public:
       if (call.whole_holding_) {
         out.sellable_basis_.coverage_ = atl::SellableBasis::Coverage::WHOLE_HOLDING;
       }
-      out.sellable_basis_.resting_ = atl::SellableBasis::RestingTreatment::DEDUCT;
+      if (find_word(call, "sellable") != nullptr) {
+        out.sellable_basis_.resting_ = atl::SellableBasis::RestingTreatment::DEDUCT;
+      }
       out.received_at_ = now_();
       return out;
     });
@@ -2185,12 +2208,7 @@ private:
           continue;
         }
         if (!lit.is_.empty()) {
-          const json::value* value = nullptr;
-          const auto found = find(reply.root(), cond.path_, value);
-          any = any || (lit.is_ == "absent" && found == Found::ABSENT) ||
-            (found == Found::VALUE &&
-              ((lit.is_ == "object" && value->is_object()) ||
-                (lit.is_ == "text" && value->is_string() && !fraction(*value) && !value->as_string().empty())));
+          any = any || kind_holds(lit.is_, reply.root(), cond.path_);
           continue;
         }
         const bool body = !cond.status_ && cond.path_.empty() && lit.text_ == "any";
@@ -2204,15 +2222,33 @@ private:
     return true;
   }
 
-  /** The reply's code, cut from its field by `code_pattern_`. */
+  /** Whether a field is of a kind: `text` (a non-empty JSON string), `absent` or `object`. */
+  static bool kind_holds(const std::string& kind, const json::value* root, const std::string& path) {
+    const json::value* value = nullptr;
+    const auto found = find(root, path, value);
+    return (kind == "absent" && found == Found::ABSENT) ||
+      (found == Found::VALUE &&
+        ((kind == "object" && value->is_object()) ||
+          (kind == "text" && value->is_string() && !fraction(*value) && !value->as_string().empty())));
+  }
+
+  /** The reply's code, cut from its field by `code_pattern_`, or else from the next of `codes_` that has one. */
   std::optional<std::string> code_of(const Reply& reply) const {
-    auto written = reply.text(spec_->code_);
-    const auto brace = spec_->code_pattern_.find("{}");
+    auto code = code_in(reply, spec_->code_, spec_->code_pattern_);
+    for (const auto& [path, pattern] : spec_->codes_) {
+      code = code && !code->empty() ? code : code_in(reply, path, pattern);
+    }
+    return code;
+  }
+
+  static std::optional<std::string> code_in(const Reply& reply, const std::string& path, const std::string& cut) {
+    auto written = reply.text(path);
+    const auto brace = cut.find("{}");
     if (!written || brace == std::string::npos) {
       return written;
     }
     // `before{}after*tail`: the text starts with `before`, and with a star ends with `tail` after some text.
-    const std::string_view pattern(spec_->code_pattern_);
+    const std::string_view pattern(cut);
     const auto before = pattern.substr(0, brace);
     auto after = pattern.substr(brace + 2);
     const auto star = after.find('*');
@@ -2343,7 +2379,10 @@ private:
       const Reply reply(http);
       const bool two = reply.status() >= 200 && reply.status() <= 299;
       if (!two || (call.ok_ && !holds(*call.ok_, reply))) {
-        throw failed_token("it answered " + std::to_string(reply.status()));
+        auto failure = failed_token("it answered " + std::to_string(reply.status()));
+        failure.error_.http_status_ = reply.status();
+        failure.error_.broker_code_ = code_of(reply).value_or("");
+        throw failure;
       }
       auto got = text(call, reply.root(), "token");
       if (!got || got->empty()) {
@@ -2436,8 +2475,8 @@ private:
       }
       if ((status_only && reply.root() == nullptr) || unacknowledged(acknowledgements, reply)) {
         atl::BrokerError error = failed(call, reply, true);
-        // A reply that cannot be read refuses by its status alone.
-        error.category_ = reply.root() == nullptr ? atl::ErrorCategory::HTTP : refusal.category_;
+        // A reply that cannot be read refuses by its status alone, as `HTTP` unless `as` says otherwise.
+        error.category_ = reply.root() == nullptr && !refusal.stated_ ? atl::ErrorCategory::HTTP : refusal.category_;
         error.opposing_order_pending_ = refusal.opposing_;
         if (error.category_ == atl::ErrorCategory::RATE_LIMIT) {
           error.retry_after_ = wait(reply);
@@ -2508,11 +2547,13 @@ private:
   /** A word's field, or null where the reply lacks it. @throws std::runtime_error when its path leaves the reply. */
   const json::value* field(const Call& call, const json::value* root, const Word& word) const {
     const json::value* value = nullptr;
-    const auto found = find(root, word.path_, value, [this](std::string_view name) -> std::optional<std::string> {
+    bool past = false;
+    const auto lookup = [this](std::string_view name) -> std::optional<std::string> {
       const auto known = current_.text_.find(name == "symbol" ? Name::SYMBOL : Name::CURRENCY);
       return known == current_.text_.end() ? std::nullopt : std::optional<std::string>(known->second);
-    });
-    if (found == Found::LEFT) {
+    };
+    const auto found = find(root, word.path_, value, lookup, &past);
+    if (found == Found::LEFT || past) {
       throw std::runtime_error(word.word_ + ": the reply is not what the spec reads");
     }
     if (found == Found::UNMATCHED && call.no_match_ == NoMatch::NOT_LISTED) {
@@ -2523,13 +2564,12 @@ private:
     if (found == Found::UNMATCHED) {
       throw Unmatched(word.word_ + ": no row matches");
     }
-    if (word.format_ == Format::UNLESS_FIELD) {
+    if (word.format_ == Format::UNLESS_FIELD || word.format_ == Format::WHEN_FIELD) {
       const auto equals = word.pattern_.find('=');
       const json::value* other = nullptr;
-      if (
-        find(root, word.pattern_.substr(0, equals), other) == Found::VALUE &&
-        text_of(*other) == word.pattern_.substr(equals + 1)
-      ) {
+      const bool same = find(root, word.pattern_.substr(0, equals), other) == Found::VALUE &&
+        text_of(*other) == word.pattern_.substr(equals + 1);
+      if (same == (word.format_ == Format::UNLESS_FIELD)) {
         return nullptr;
       }
     }
@@ -2580,6 +2620,9 @@ private:
     std::optional<atl::Decimal64> sum;
     for (const auto& one : call.response_) {
       const auto* value = one.word_ == word ? field(call, root, one) : nullptr;
+      if (one.word_ == word && one.required_ && (value == nullptr || value->is_null())) {
+        throw std::runtime_error(std::string(word) + " is missing");
+      }
       auto got = value == nullptr ? std::nullopt : number_of(*value, one.unsigned_);
       if (got && one.format_ == Format::UNLESS_ZERO && got->coefficient() == 0) {
         got.reset();
@@ -2627,6 +2670,9 @@ private:
         if (lit.is_ == "symbol") {
           const auto symbol = text(call, &row, "symbol");
           return symbol && well_formed(*symbol);
+        }
+        if (!lit.is_.empty()) {
+          return kind_holds(lit.is_, &row, cond.path_);
         }
         return (lit.env_.empty() || lit.env_ == env_) && written && *written == lit.text_;
       });
@@ -2765,23 +2811,27 @@ private:
     return written;
   }
 
-  /** A listed order's status from the first of its call's rules that holds; unknown when none does. */
-  atl::OrderStatus ruled(const Call& call, const json::value& row) const {
+  /** Whether a row's number words compare as stated; a word absent compares false. */
+  bool compared(const Call& call, const std::vector<Call::StatusRule::Compare>& compare, const json::value& row) const {
     const auto amount = [&](const std::string& word) {
       return word == "0" ? std::optional<atl::Decimal64>(atl::Decimal64()) : number(call, &row, word);
     };
+    return std::all_of(compare.begin(), compare.end(), [&](const auto& one) {
+      const auto left = amount(one.left_);
+      const auto right = amount(one.right_);
+      if (!left || !right) {
+        return false;
+      }
+      const auto difference = atl::decimal_subtract(*left, *right);
+      const auto sign = difference ? difference->coefficient() : 0;
+      return difference && (one.op_ == '=' ? sign == 0 : one.op_ == '<' ? sign < 0 : sign > 0);
+    });
+  }
+
+  /** A listed order's status from the first of its call's rules that holds; unknown when none does. */
+  atl::OrderStatus ruled(const Call& call, const json::value& row) const {
     for (const auto& rule : call.status_) {
-      const bool compared = std::all_of(rule.compare_.begin(), rule.compare_.end(), [&](const auto& one) {
-        const auto left = amount(one.left_);
-        const auto right = amount(one.right_);
-        if (!left || !right) {
-          return false;
-        }
-        const auto difference = atl::decimal_subtract(*left, *right);
-        const auto sign = difference ? difference->coefficient() : 0;
-        return difference && (one.op_ == '=' ? sign == 0 : one.op_ == '<' ? sign < 0 : sign > 0);
-      });
-      if (!compared || !row_holds(call, rule.when_, row)) {
+      if (!compared(call, rule.compare_, row) || !row_holds(call, rule.when_, row)) {
         continue;
       }
       if (rule.read_.empty()) {
@@ -2838,6 +2888,7 @@ private:
           required(call, &row, "quantity") :
           required(call, &row, "filled");
         order.price_ = number(call, &row, "price");
+        order.order_amount_ = number(call, &row, "amount");
         order.currency_ = atl::Currency(spec_->currency_);
         if (const auto filled = number(call, &row, "filled")) {
           order.execution_.filled_quantity_ = *filled;
@@ -2910,17 +2961,40 @@ private:
           const auto at = when(call, &row);
           oldest = at && (!oldest || *at < *oldest) ? at : oldest;
         }
-        if ((call.skip_ && row_holds(call, *call.skip_, row)) || (call.keep_ && !row_holds(call, *call.keep_, row))) {
-          continue;
-        }
-        ++taken;
         if (!call.unique_.empty()) {
-          const auto key = text(call, &row, call.unique_).value_or("");
+          std::string key;
+          if (call.unique_ == "reference") {
+            std::vector<std::string> parts;
+            for (const auto& part : spec_->parts_) {
+              parts.push_back(text(call, &row, part).value_or(""));
+            }
+            key = compose(parts).value_or("");
+          } else {
+            key = text(call, &row, call.unique_).value_or("");
+          }
           if (std::find(seen.begin(), seen.end(), key) != seen.end()) {
             throw incomplete("two rows share the " + call.unique_ + " " + key);
           }
           seen.push_back(key);
         }
+        const auto any = [&](const std::vector<Pred>& preds) {
+          return std::any_of(preds.begin(), preds.end(), [&](const Pred& pred) {
+            return row_holds(call, pred, row);
+          });
+        };
+        if (!call.require_.empty() && !any(call.require_)) {
+          throw std::runtime_error("a row holds none of the fields " + call.name_ + " requires");
+        }
+        const bool skipped = call.skip_ && row_holds(call, *call.skip_, row) && compared(call, call.skip_compare_, row);
+        if (
+          skipped || (call.keep_ && !(row_holds(call, *call.keep_, row) && compared(call, call.keep_compare_, row)))
+        ) {
+          continue;
+        }
+        if (any(call.fail_)) {
+          throw std::runtime_error("a row of " + call.name_ + " is one it cannot read");
+        }
+        ++taken;
         enough = take(row) || enough;
       }
       std::vector<std::pair<std::string, std::string>> next;
@@ -2969,6 +3043,9 @@ private:
         }
         if (!complete) {
           throw incomplete("another page follows, but the reply gives no cursor for it");
+        }
+        if (taken == 0) {
+          throw incomplete("a page offered another but held no row");
         }
       } else if (
         next.empty() && !paging->back_ &&

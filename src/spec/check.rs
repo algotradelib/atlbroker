@@ -119,6 +119,17 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
                 );
             }
         }
+        if let Some(word) = &call.unique
+            && word != "reference"
+            && !call.response.iter().any(|m| m.word == word)
+        {
+            err(
+                Code::UnknownName,
+                format!("`unique` is `reference` or a word `response` reads, not `{word}`"),
+                call.span,
+                "here",
+            );
+        }
         for (_, field, _, span) in &call.echo {
             if !call.request.iter().any(|f| &f.name == field) {
                 err(
@@ -688,11 +699,13 @@ fn outcomes(spec: &Spec, call: &Call, err: &mut Err) {
             "message" => envelope.message.as_ref().map_or(key.to_string(), |(p, _)| p.clone()),
             _ => key.to_string(),
         };
+        // A throttling code is never a success, and a success is read before any refusal.
+        let throttled = r.category.as_deref() == Some("rate limit");
         let envs: Vec<&str> = spec
             .environments
             .iter()
             .copied()
-            .filter(|env| may_overlap(ok, &r.pred, env, &field_of))
+            .filter(|env| !throttled && may_overlap(ok, &r.pred, env, &field_of))
             .collect();
         if !envs.is_empty() {
             let on = if envs.len() < spec.environments.len() {
@@ -717,6 +730,34 @@ fn outcomes(spec: &Spec, call: &Call, err: &mut Err) {
 mod tests {
     use crate::diag::Code;
     use crate::spec::tests::{SAMPLE, codes, in_api, read_text, sample_with, without_section};
+
+    #[test]
+    fn rows_refusals_and_pages_are_checked() {
+        let throttled = "gateway = { status = 403 }\nslow = { status = 200, code = [\"E9\"], as = \"rate limit\" }\n";
+        assert!(
+            codes(&sample_with(
+                "gateway = { status = 403 }\n\n[cancel]",
+                &format!("{throttled}\n[cancel]")
+            ))
+            .is_empty()
+        );
+        let waiting = "declined = { status = 400, code = [\"E1001\"], wait = 1 }";
+        assert_eq!(
+            codes(&sample_with("declined = { status = 400, code = [\"E1001\"] }", waiting)),
+            [Code::BadValue]
+        );
+        let unique = "paging = \"cursor\"\nunique = \"symbl\"\n";
+        assert_eq!(
+            codes(&sample_with("paging = \"cursor\"\n", unique)),
+            [Code::UnknownName]
+        );
+        let counted = "[paging.cursor]\nrequest = { page = { first = \"1\", next = \"+1\" } }\n";
+        let counted = sample_with(
+            "[paging.cursor]\nmore = { \"data.more\" = [\"Y\"] }\nlast = { \"data.more\" = [\"N\"] }\ncarry = { cursor = \"data.next\" }\n",
+            counted,
+        );
+        assert!(codes(&counted).contains(&Code::MissingKey));
+    }
 
     #[test]
     fn every_operation_is_there() {

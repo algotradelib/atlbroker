@@ -16,7 +16,7 @@ rate_limited = { status = 429 }
 | Key | Value |
 | --- | --- |
 | `ok` | the replies that are a success, as [conditions](#conditions); required |
-| `code` | the field that holds an error's code; a pattern after a space cuts the code from its text, `"return_msg [2000]({}:*)"` reading `E1` in `[2000](E1:text)`, the text starting with what is before `{}` and ending with what is after `*` |
+| `code` | the field that holds an error's code; a pattern after a space cuts the code from its text, `"return_msg [2000]({}:*)"` reading `E1` in `[2000](E1:text)`, the text starting with what is before `{}` and ending with what is after `*`; a list reads the next where one gives no code |
 | `message` | the field that holds an error's text |
 | `unauthorized` | the replies that say the token or the login is refused, conditions or a list of them |
 | `rate_limited` | the replies that say to wait, conditions or a list of them; `wait = 60` holds that many seconds where no header states a wait |
@@ -33,7 +33,7 @@ A wait holds every later call of the client until it ends; it follows a read the
 
 A step of a path may be an array's index, `result.0`, or a row pick, `balances[asset={currency}]`: the row of the array whose field has that text.
 A pick's value is literal, or `{symbol}`, or `{currency}` in buying power; where rows may repeat, `first` or `last` before the field takes that one, and without it two rows fail the read.
-An index past the end is absent; a call says with `no_match` what a pick without a row reads as.
+An index past the end fails a word's read, and is absent in a condition; a call says with `no_match` what a pick without a row reads as.
 A carry's `last.FIELD` sends back the field of the page's last row.
 
 ## Conditions
@@ -51,7 +51,8 @@ ok = { status = "2xx", return_code = 0 }
 | a field's path | a string, an integer or a boolean, or a list of them |
 
 A value may differ by environment, as a table by `real` and `demo`.
-`{ is = "text" }` holds for a non-empty JSON string, and `absent` and `object` for those; a list holds any of them.
+`{ is = "text" }` holds for a non-empty JSON string, and `absent` and `object` for those; a list holds any of them, and may also hold values, as `[0, { is = "absent" }]`.
+In a row's conditions, `status` is the row's field of that name.
 A value is compared as text, so `0` and `"0"` are the same.
 There is no wildcard: a value such as `"*"` would also stand for a reply that lacks the field, so a condition lists the values the document gives.
 A value is the reply's text as written, never a template, so it holds no brace.
@@ -68,9 +69,10 @@ A table under a field holds the fields of an object, or of each row when the fie
 A word that is a date or a time is followed by its [format](calls.md#formats).
 A word whose path goes through a value that is not an object, such as a list where the spec reads an object, fails the read; see [Paths](#paths) for lists.
 A field may be read as a list of words, and a number word read from several fields is their sum: `free = ["sellable", "quantity"], locked = "quantity"`.
-A number word may be followed by `unsigned`, which drops its sign, `unless 0`, which reads a zero as absent, or `unless FIELD=TEXT`, absent where the row's field is that text, as `open unless mod_yn=Y`.
+A number word may be followed by `unsigned`, which drops its sign, `unless 0`, which reads a zero as absent, or `unless FIELD=TEXT`, absent where the row's field is that text, as `open unless mod_yn=Y`, or `when FIELD=TEXT`, absent where it is not.
 `unsigned` may come before an `unless` form: `price unsigned unless 0`.
 A bar's `open` is required, unless its word has one of the `unless` forms or ends in `optional`: `open unsigned optional`.
+`required` at the end of a number word fails a row where its field is absent or null.
 `required` at the end of `symbol` fails a row without a symbol as a JSON string; at the end of `expires_in` or `expires_at`, a token reply without either fails.
 `symbol` may be followed by a form: `KRW-{}` adds text around the reply's, and `from A{}` takes it away where it is there and drops everything from a `_`.
 A `symbol` read by quote, bars or instrument as a JSON string is the asked symbol, or the read fails.
@@ -86,7 +88,7 @@ A number is read exactly as written, with its exponent if it has one, and never 
 | `[buying_power]` | **cash**, currency |
 | `[place]` | order_id, branch, symbol |
 | `[cancel]` | order_id, branch, symbol, time |
-| `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, filled, remaining, rejected, average_price, ordered_at, date, time |
+| `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, amount, filled, remaining, rejected, average_price, ordered_at, date, time |
 
 Buying power is asked for in `[market]`'s currency, or in those its `currencies` lists, `["KRW", "USD"]`; any other is refused before sending.
 It is in the currency its reply states where it reads `currency`, a reply without it failing, and otherwise in the one asked for.
@@ -104,6 +106,7 @@ A listed order carries:
 - its order type and its time in force, as their tables give them, otherwise unknown;
 - an unknown session, which the format does not read;
 - its status, unknown for a code its table does not hold, or by the call's [status rules](calls.md); `expired` reads as canceled;
+- its amount, for an order placed by the amount to spend, from `amount`;
 - its filled quantity, `filled` or `quantity` less `remaining`, otherwise zero; `quantity or filled` reads the filled quantity as the quantity where the field is absent;
 - the time it was placed, from `ordered_at` or from `date` and `time`: a time alone is dated today and marked as assumed, or by the date asked in a history of one date, and a date alone gives no time.
 
@@ -132,6 +135,9 @@ A status-only refusal is the exception when the reply cannot be read, and is the
 `"0"` is also a text of zeros, but not a number zero: any other kind of value is an acknowledgement.
 
 A refusal is an invalid argument, or `as = "authentication"` or `as = "rate limit"`; `opposing = true` says an order of the other side waits.
+A status-only refusal with `as` keeps its category when the reply cannot be read.
+A refusal takes no `wait`: one `as = "rate limit"` holds as long as the `[response]` rate-limited reply it matches says.
+A rate-limit refusal may share a status with `ok`, since a success is read first.
 `unknown`, a key of place and cancel, lists replies whose outcome is unknown even where a refusal matches them, as `unknown = { code = ["-1007"] }`.
 
 No reply may be both a success and a refusal: a refusal states a status or a field value that `ok` cannot have, in each environment.
@@ -178,7 +184,7 @@ carry = { "headers.next-key" = "headers.next-key" }
 | `carry` | request fields and the reply fields they are sent back from, such as a cursor |
 | `full_page` | a page of this many rows makes the listing incomplete |
 | `max_pages` | the most pages a listing reads; 100 by default |
-| `page_size` | a page of fewer rows is the last |
+| `page_size` | a page of fewer rows is the last; `next = "+1"` needs it or `more` |
 | `before` | bars: `"oldest - 1ms"`, the next page asks for bars before the page's oldest row less the offset, in `ms` or `s`; with `same day` at the end, the listing ends where that is another day |
 | `always` | bars: `true`, pages even when the query does not page through |
 | `ends` | `"partial"`: a cursor missing, empty or repeated, a page that adds no row, or `max_pages` ends the listing with what it has, and a series carries the last cursor |
@@ -186,6 +192,7 @@ carry = { "headers.next-key" = "headers.next-key" }
 `headers.NAME` names a header, in a request or a reply.
 A field sent on a page replaces the call's own field of that name, a header whatever its case.
 With `more`, only a value of `more` with what the next request needs goes on, and only a value of `last`, or a missing field with `absent = "last"`, ends the listing; any other value makes it incomplete.
+A page that offers another but holds no row makes the listing incomplete.
 Only a missing field is absent: an object, an array, `null` or a path through a non-object makes the listing incomplete.
 Without `more`, a listing goes on while a carried field has a value and ends when none has.
 A listing that is incomplete, or stops at `max_pages` with more offered, is never read as the absence of an order.

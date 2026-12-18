@@ -113,8 +113,14 @@ pub struct Call {
     pub skip: Option<Pred>,
     /// Listings: only rows that hold are read; the others are skipped.
     pub keep: Option<Pred>,
-    /// Listings: the word no two rows may share.
+    /// Number words compared beside `skip` and `keep`.
+    pub skip_compare: Vec<(String, char, String)>,
+    pub keep_compare: Vec<(String, char, String)>,
+    /// Listings: the word no two rows may share, or `reference`.
     pub unique: Option<String>,
+    /// Listings: every row holds one of these, and no kept row one of `fail`, or the read fails.
+    pub require: Vec<Pred>,
+    pub fail: Vec<Pred>,
     /// Listings: `rows = "optional"`, a reply without rows is an empty page.
     pub rows_optional: bool,
     /// Order history: the most dates one request covers.
@@ -250,7 +256,7 @@ impl Reader<'_> {
             known.push("currencies");
         }
         if op.is_some_and(Op::pages) {
-            known.extend(["skip", "keep", "unique", "rows"]);
+            known.extend(["skip", "keep", "unique", "rows", "require", "fail"]);
         }
         if op == Some(Op::OrderHistory) {
             known.push("max_days");
@@ -299,7 +305,11 @@ impl Reader<'_> {
             newest_first: false,
             skip: None,
             keep: None,
+            skip_compare: vec![],
+            keep_compare: vec![],
             unique: None,
+            require: vec![],
+            fail: vec![],
             rows_optional: false,
             max_days: None,
             max_count: None,
@@ -514,15 +524,22 @@ impl Reader<'_> {
                     ),
                 },
                 "skip" | "keep" => {
-                    let rule = self.pred(&e.value, &what);
-                    if let Some(c) = rule.iter().flat_map(|p| &p.conds).find(|c| c.key == "status") {
-                        self.error(
-                            Code::BadValue,
-                            "a skipped or kept row is chosen by its fields, not a status",
-                            c.span,
-                            "here",
-                        );
+                    // `compare` is over number words, beside the fields.
+                    let mut value = e.value.clone();
+                    if let Kind::Table(entries) = &mut value.kind
+                        && let Some(at) = entries.iter().position(|c| c.key == "compare")
+                    {
+                        let compare = entries.remove(at);
+                        let compare = self.compare(&compare, &what);
+                        if e.key == "skip" {
+                            call.skip_compare = compare;
+                        } else {
+                            call.keep_compare = compare;
+                        }
                     }
+                    self.rows = true;
+                    let rule = self.pred(&value, &what);
+                    self.rows = false;
                     let mut rule = rule;
                     // `symbol = "valid"`: the row's symbol word has [market]'s shape.
                     for c in rule.iter_mut().flat_map(|p| &mut p.conds) {
@@ -536,7 +553,21 @@ impl Reader<'_> {
                         call.keep = rule;
                     }
                 }
-                "status" => call.status = self.status_rules(&e.value, &what),
+                "status" => {
+                    self.rows = true;
+                    call.status = self.status_rules(&e.value, &what);
+                    self.rows = false;
+                }
+                "require" | "fail" => {
+                    self.rows = true;
+                    let preds = self.preds(&e.value, &what);
+                    self.rows = false;
+                    if e.key == "require" {
+                        call.require = preds;
+                    } else {
+                        call.fail = preds;
+                    }
+                }
                 "unique" => call.unique = self.str_of(&e.value, &what).map(str::to_string),
                 "rows" => match self.str_of(&e.value, &what) {
                     Some("optional") => call.rows_optional = true,
@@ -1009,6 +1040,27 @@ pub struct StatusRule {
 }
 
 impl Reader<'_> {
+    /// `"filled > 0, remaining = 0"`: number words or 0, compared with `=`, `<` or `>`.
+    pub(super) fn compare(&mut self, e: &Entry, what: &str) -> Vec<(String, char, String)> {
+        let mut out = vec![];
+        for part in self.str_of(&e.value, what).unwrap_or_default().split(',') {
+            let words: Vec<&str> = part.split_whitespace().collect();
+            let number = |w: &str| w == "0" || super::tables::NUMBERS.contains(&w);
+            match words[..] {
+                [a, op @ ("=" | "<" | ">"), b] if number(a) && number(b) => {
+                    out.push((a.to_string(), op.chars().next().unwrap_or('='), b.to_string()))
+                }
+                _ => self.error(
+                    Code::BadValue,
+                    format!("`{}` is not a comparison such as `filled > 0`", part.trim()),
+                    e.value.span,
+                    "here",
+                ),
+            }
+        }
+        out
+    }
+
     fn status_rules(&mut self, node: &Node, what: &str) -> Vec<StatusRule> {
         let Kind::Array(items) = &node.kind else {
             self.error(Code::WrongType, format!("{what} is a list of rules"), node.span, "here");
@@ -1042,24 +1094,7 @@ impl Reader<'_> {
                         None => {}
                     },
                     "read" => rule.read = self.str_of(&e.value, what).map(str::to_string),
-                    "compare" => {
-                        for part in self.str_of(&e.value, what).unwrap_or_default().split(',') {
-                            let words: Vec<&str> = part.split_whitespace().collect();
-                            let number = |w: &str| w == "0" || super::tables::NUMBERS.contains(&w);
-                            match words[..] {
-                                [a, op @ ("=" | "<" | ">"), b] if number(a) && number(b) => {
-                                    rule.compare
-                                        .push((a.to_string(), op.chars().next().unwrap_or('='), b.to_string()))
-                                }
-                                _ => self.error(
-                                    Code::BadValue,
-                                    format!("`{}` is not a comparison such as `filled > 0`", part.trim()),
-                                    e.value.span,
-                                    "here",
-                                ),
-                            }
-                        }
-                    }
+                    "compare" => rule.compare = self.compare(e, what),
                     _ => {
                         if let Some(c) = self.cond(e, what) {
                             rule.when.conds.push(c);

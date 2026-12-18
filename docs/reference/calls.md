@@ -44,14 +44,16 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `in_progress` | bars: `dropped` leaves out a bar whose period has not ended |
 | `adjusted` | bars: `false` where the broker never adjusts them, whatever is asked |
 | `order` | bars: `newest first`, or the read fails, each row checked before any is dropped |
-| `skip` | bars, holdings and the two listings: rows left out, by their fields, as `{ date = "" }`; skipped rows still count toward a full page |
+| `skip` | bars, holdings and the two listings: rows left out, by their fields, as `{ date = "" }`, and by a `compare` as in `status`; skipped rows still count toward a full page |
 | `keep` | the same calls: the only rows read, by their fields, as `{ asset_class = "us_equity" }`; in `skip` and `keep`, `symbol = "valid"` holds where the row's symbol word has `[market]`'s `symbol` shape |
-| `unique` | the same calls: a word no two rows may share, as `"symbol"`; a repeat fails the read |
+| `unique` | the same calls: a word no two rows may share, as `"symbol"`, or `"reference"`, the order's reference; a repeat fails the read, checked on every row before `skip` and `keep` |
+| `require` | the same calls: conditions, or a list of them, one of which every row must hold, before `skip` and `keep`; a row holding none fails the read |
+| `fail` | the same calls: conditions, or a list of them, that fail the read where a kept row holds one, as `{ side = "short" }` |
 | `rows` | the same calls: `"optional"`, a reply without its rows is an empty page |
 | `status` | the two listings: rules for a listed order's status, the first that holds giving it, as `[{ cncl_yn = "Y", is = "canceled" }, { compare = "filled > 0", is = "partially filled" }, { read = "acpt_tp" }]`; a rule's row conditions and its `compare`, of number words or 0 with `=`, `<` or `>`, must all hold; `is` is the status, and `read` the word a field's table gives it, a code the table lacks going on to the next rule; no rule holding is unknown |
 | `max_count` | bars: the most a query asks for without paging through; more is refused before sending |
 | `max_days` | order history: the most dates one request covers; a longer range is refused before sending, and with one date a time alone is dated by it |
-| `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished |
+| `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished; resting sells are deducted where the call reads `sellable` |
 | `decimals` | place: the most decimals of `quantity` and `price`, as `{ quantity = 8 }` |
 | `on_tick` | place: `true`, a price off `[market]`'s `price_rule` is refused |
 | `total` | place: the least and most price times quantity, `["5000", "1000000000"]` |

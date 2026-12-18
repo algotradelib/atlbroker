@@ -93,6 +93,10 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
             o.line(&format!("s.code_pattern_ = {};", lit(pattern)));
         }
     }
+    for path in &e.codes {
+        let (path, pattern) = path.split_once(' ').unwrap_or((path, ""));
+        o.line(&format!("s.codes_.push_back({{{}, {}}});", lit(path), lit(pattern)));
+    }
     if let Some((path, _)) = &e.message {
         o.line(&format!("s.message_ = {};", lit(path)));
     }
@@ -225,6 +229,7 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
             Some(Form::UnlessZero) => ("UNLESS_ZERO", String::new()),
             Some(Form::OrFilled) => ("OR_FILLED", String::new()),
             Some(Form::UnlessField(c)) => ("UNLESS_FIELD", c.clone()),
+            Some(Form::WhenField(c)) => ("WHEN_FIELD", c.clone()),
             Some(Form::Add(p)) => ("ADD", p.clone()),
             Some(Form::Strip(p)) => ("STRIP", p.clone()),
         };
@@ -322,10 +327,16 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     if c.unsigned {
         o.line(&format!("{at}.unsigned_ = true;"));
     }
-    for (name, rule) in [("skip", &c.skip), ("keep", &c.keep)] {
+    for (name, rule, compare) in [("skip", &c.skip, &c.skip_compare), ("keep", &c.keep, &c.keep_compare)] {
         if let Some(rule) = rule {
-            let conds: Vec<String> = rule.conds.iter().map(|c| cond(spec, c, true)).collect();
-            o.line(&format!("{at}.{name}_ = engine::Pred{{{}}};", conds.join(", ")));
+            o.line(&format!("{at}.{name}_ = {};", pred_row(spec, rule)));
+        }
+        for (a, op, b) in compare {
+            o.line(&format!(
+                "{at}.{name}_compare_.push_back({{{}, '{op}', {}}});",
+                lit(a),
+                lit(b)
+            ));
         }
     }
     if let Some(word) = &c.unique {
@@ -377,15 +388,22 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
             None => "INVALID_ARGUMENT",
         };
         o.line(&format!(
-            "{at}.refused_.push_back({{{}, {}, {{{}}}, atl::ErrorCategory::{category}, {}}});",
+            "{at}.refused_.push_back({{{}, {}, {{{}}}, atl::ErrorCategory::{category}, {}, {}}});",
             lit(&r.name),
             pred(spec, &r.pred),
             acks.join(", "),
-            r.opposing
+            r.opposing,
+            r.category.is_some()
         ));
     }
     for p in &c.unknown {
         o.line(&format!("{at}.unknown_.push_back({});", pred(spec, p)));
+    }
+    for p in &c.require {
+        o.line(&format!("{at}.require_.push_back({});", pred_row(spec, p)));
+    }
+    for p in &c.fail {
+        o.line(&format!("{at}.fail_.push_back({});", pred_row(spec, p)));
     }
     for code in &c.currencies {
         o.line(&format!("{at}.currencies_.push_back({});", lit(code)));
@@ -589,10 +607,16 @@ fn pred(spec: &Spec, p: &Pred) -> String {
     format!("engine::Pred{{{}}}", conds.join(", "))
 }
 
+/// A row's conditions, each path as written.
+fn pred_row(spec: &Spec, p: &Pred) -> String {
+    let conds: Vec<String> = p.conds.iter().map(|c| cond(spec, c, true)).collect();
+    format!("engine::Pred{{{}}}", conds.join(", "))
+}
+
 /// `row`: a row's field, its path as written.
 fn cond(spec: &Spec, c: &Cond, row: bool) -> String {
     let e = &spec.envelope;
-    let status = c.key == "status";
+    let status = c.key == "status" && !row;
     let path = match c.key.as_str() {
         other if row => other.to_string(),
         "status" | "body" => String::new(),

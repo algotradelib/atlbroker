@@ -60,6 +60,8 @@ pub struct Refusal {
 pub struct Envelope {
     pub ok: Option<Pred>,
     pub code: Option<(String, Span)>,
+    /// `code = [first, ...]`: fields read where the first gives no code.
+    pub codes: Vec<String>,
     pub message: Option<(String, Span)>,
     pub unauthorized: Vec<Pred>,
     pub rate_limited: Vec<Pred>,
@@ -93,7 +95,11 @@ impl Reader<'_> {
             let what = format!("`response.{}`", e.key);
             match e.key.as_str() {
                 "ok" => out.ok = self.pred(&e.value, &what),
-                "code" => out.code = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
+                "code" => {
+                    let mut paths = self.words_of(&e.value, &what).into_iter();
+                    out.code = paths.next();
+                    out.codes = paths.map(|(p, _)| p).collect();
+                }
                 "message" => out.message = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
                 "unauthorized" => out.unauthorized = self.preds(&e.value, &what),
                 "rate_limited" => out.rate_limited = self.preds(&e.value, &what),
@@ -155,7 +161,7 @@ impl Reader<'_> {
             );
             return None;
         }
-        let status = e.key == "status";
+        let status = e.key == "status" && !self.rows;
         let mut lits = vec![];
         match &e.value.kind {
             Kind::Table(forms) if forms.iter().any(|f| f.key == "is") => {
@@ -226,6 +232,24 @@ impl Reader<'_> {
             Kind::Str(s) => s.clone(),
             Kind::Int(i) => i.to_string(),
             Kind::Bool(b) => b.to_string(),
+            // A field's kind beside its texts, as `[0, { is = "absent" }]`.
+            Kind::Table(forms) if !status => match forms.as_slice() {
+                [f] if f.key == "is"
+                    && matches!(&f.value.kind, Kind::Str(k) if ["text", "absent", "object"].contains(&k.as_str())) =>
+                {
+                    let Kind::Str(kind) = &f.value.kind else { unreachable!() };
+                    return Some(Lit::Is(kind.clone()));
+                }
+                _ => {
+                    self.error(
+                        Code::BadValue,
+                        "a kind in a list is `{ is = \"absent\" }`, text or object",
+                        node.span,
+                        "here",
+                    );
+                    return None;
+                }
+            },
             _ => {
                 self.error(
                     Code::WrongType,
@@ -301,7 +325,14 @@ impl Reader<'_> {
             let mut category = None;
             let mut opposing = false;
             for i in items {
-                if i.key == "acknowledgement" {
+                if i.key == "wait" {
+                    self.error(
+                        Code::BadValue,
+                        "a refusal takes no `wait`: a rate limit's wait is [response] rate_limited's",
+                        i.key_span,
+                        "here",
+                    );
+                } else if i.key == "acknowledgement" {
                     acknowledgement = self.acks(&i.value, &format!("{what}.acknowledgement"));
                 } else if i.key == "as" {
                     match self.str_of(&i.value, &format!("{what}.as")) {
