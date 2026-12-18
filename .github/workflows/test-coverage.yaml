@@ -42,8 +42,8 @@ jobs:
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v5
         with:
-          # A fork has no Codecov token, so a failed upload fails only this repository's runs.
-          fail_ci_if_error: ${{ !github.event.repository.fork }}
+          # A fork, or a pull request from one, has no Codecov token, so a failed upload fails only this repository's own runs.
+          fail_ci_if_error: ${{ !github.event.repository.fork && !github.event.pull_request.head.repo.fork }}
           token: ${{ secrets.CODECOV_TOKEN }}
           files: lcov.info
           codecov_yml_path: codecov.yml
