@@ -1,0 +1,104 @@
+# The file
+
+A spec is a standalone TOML file, by convention `api.toml`, or the `[api]` table of cmdatl's `broker.toml`.
+Inside `[api]` every section gains `api.` (`[api.market]`, `[api.place]`), and the keys of `broker.toml` outside `[api]` are cmdatl's.
+A file holds one broker: `[[api]]` is refused.
+atlbroker reads the file itself, so every error names the user's file, line and column.
+
+Every table refuses a key it does not know, and names the nearest known one.
+
+## `name` and `doc`
+
+`name` is required: a lowercase letter, then lowercase letters, digits and `_`.
+It names the broker, its C++ namespace and its account in a run.
+`doc` is free text.
+
+## `[market]`
+
+Where the account trades, in the names pyatl's `Market` takes.
+
+| Key | Value |
+| --- | --- |
+| `country` | `KR` or `US`; required |
+| `venue` | `KRX`, `NXT`, `COMBINED` or `unspecified`, the venue of its symbols; required |
+| `currency` | the account's currency, a code in capitals such as `USD` or `USDT`; required |
+| `open`, `close` | the regular session, `HH:MM` local time; `00:00` and `24:00` by default |
+| `utc_offset` | the fixed offset that dates the market's day, `+HH:MM` or `-HH:MM`; `+00:00` by default |
+| `intervals` | the bars the broker gives, from `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h` and `1d`; required, with `1d` |
+
+`1d` is required because a run proves the market day by its daily bar.
+The market closes after it opens.
+
+## `[login]`
+
+The values a user gives to log in, in the order they are asked, each a table that may be empty:
+
+```toml
+[login]
+app_key = {}
+app_secret = { secret = true }
+product = { optional = true, default = "01", prompt = "Product code: " }
+```
+
+| Key | Value |
+| --- | --- |
+| `secret` | kept out of logs and echo; `false` by default |
+| `optional` | the user may leave it out; `false` by default |
+| `default` | the text used when the user gives none |
+| `prompt` | the question a tool asks |
+
+A call sends one as `{login.NAME}`.
+
+## `[options]`
+
+Settings of a broker folder that are not credentials, such as an account number a run is told:
+
+```toml
+[options]
+account = { type = "string", required = true }
+```
+
+`type` is required: `string`, `integer`, `number` or `boolean`.
+`required` is `false` by default, `default` is a value of the type, and a string option may list its `choices`.
+A call sends one as `{option.NAME}`.
+
+## `[hosts]`
+
+Each host is a name and an `https://` URL, or `http://` to `localhost` or `127.0.0.1`:
+
+```toml
+[hosts]
+rest = { real = "https://api.example.com", demo = "https://paper.example.com" }
+data = "https://data.example.com"
+```
+
+A host that differs by environment gives a URL for `real`, `demo` or both.
+The environments of a spec are those its hosts name, `real` when none does, and every host serves each of them.
+A call goes to `rest` unless its `host` names another.
+
+## `[headers]`
+
+Headers sent on every operation's call, each a [template](calls.md#templates) that may use `{login.NAME}`, `{option.NAME}` and `{token}`:
+
+```toml
+[headers]
+authorization = "Bearer {token}"
+appkey = "{login.app_key}"
+```
+
+A header may differ by environment, as a table by `real` and `demo`.
+`[headers]` is not sent with `[token]`.
+
+## `[token]`
+
+The call that gets a token, a section as the operations' are ([Calls](calls.md)), with no side and no refusals.
+Its templates may use `{login.NAME}` and `{option.NAME}`; its reply reads `token`, and may read `expires_in` (seconds) and `expires_at` with a format.
+Other calls send the token as `{token}`.
+
+```toml
+[token]
+method = "POST"
+path = "/oauth2/token"
+request = { grant_type = "client_credentials", appkey = "{login.app_key}", appsecret = "{login.app_secret}" }
+response = { access_token = "token", expires_in = "expires_in" }
+```

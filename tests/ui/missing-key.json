@@ -1,0 +1,1 @@
+{"severity":"error","code":"missing-key","message":"a spec needs [response]","file":"tests/ui/missing-key.toml","span":{"start":{"line":2,"column":1},"end":{"line":2,"column":5},"byte_start":17,"byte_end":21},"label":"in this spec","notes":[]}

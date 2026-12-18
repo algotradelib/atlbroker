@@ -1,0 +1,6 @@
+# Spans and expected diagnostics count bytes and columns: keep specs and expectations in LF on every OS.
+*.toml text eol=lf
+*.stderr text eol=lf
+*.json text eol=lf
+# The reference is compiled into atlbroker and printed by atlbroker reference, the same bytes on every OS.
+docs/reference/** text eol=lf

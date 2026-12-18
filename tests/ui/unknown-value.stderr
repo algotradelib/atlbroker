@@ -1,0 +1,6 @@
+error[unknown-value]: a method is GET, POST, PUT, PATCH or DELETE, not `FETCH`
+  --> tests/ui/unknown-value.toml:18:10
+   |
+18 | method = "FETCH"
+   |          ^^^^^^^ here
+

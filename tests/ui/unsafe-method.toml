@@ -1,0 +1,20 @@
+# An order sent as GET may be sent twice.
+name = "ui"
+
+[market]
+country = "KR"
+venue = "KRX"
+currency = "KRW"
+intervals = ["1d"]
+
+[hosts]
+rest = "https://api.ui.test"
+
+[response]
+ok = { status = "2xx" }
+code = "code"
+
+[cancel]
+method = "GET"
+path = "/orders/{id}/cancel"
+request = { id = "{order_id}" }

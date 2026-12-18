@@ -1,0 +1,27 @@
+[package]
+name = "atlbroker"
+version = "0.0.0-9000"
+edition = "2024"
+rust-version = "1.89"
+description = "Writes a C++ broker header for algotradelib from a broker's API spec in TOML"
+license = "MIT"
+repository = "https://github.com/algotradelib/atlbroker"
+readme = "README.md"
+keywords = ["trading", "broker", "code-generation"]
+categories = ["command-line-utilities"]
+# The reference is compiled into the binary (include_str!), so it is part of the package.
+include = ["src/**", "docs/reference/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE"]
+
+[lib]
+name = "atlbroker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "atlbroker"
+path = "src/main.rs"
+
+[dependencies]
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "preserve_order"] }
+
+[profile.release]
+debug = false

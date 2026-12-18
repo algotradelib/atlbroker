@@ -1,0 +1,1 @@
+{"severity":"error","code":"missing-format","message":"`date` needs its format, such as \"date YYYYMMDD\"","file":"tests/ui/missing-format.toml","span":{"start":{"line":20,"column":25},"end":{"line":20,"column":31},"byte_start":266,"byte_end":272},"label":"no format","notes":[]}

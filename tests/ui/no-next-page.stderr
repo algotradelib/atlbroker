@@ -1,0 +1,6 @@
+error[no-next-page]: [paging.flag] says when another page follows, but sends nothing to ask for it: add `request` or `carry`
+  --> tests/ui/no-next-page.toml:17:9
+   |
+17 | [paging.flag]
+   |         ^^^^ this rule
+

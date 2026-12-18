@@ -1,0 +1,556 @@
+//! `[market]`, `[login]`, `[options]` and `[hosts]`.
+
+use super::{Reader, is_name};
+use crate::diag::{Code, Span};
+use crate::toml::{Entry, Kind, Node};
+
+/// Where the account trades, in the names pyatl's `Market` takes.
+#[derive(Clone, Debug, Default)]
+pub struct Market {
+    pub country: String,
+    pub venue: String,
+    pub currency: String,
+    pub open: String,
+    pub close: String,
+    pub utc_offset: String,
+    pub intervals: Vec<String>,
+}
+
+pub const COUNTRIES: &[&str] = &["KR", "US"];
+pub const VENUES: &[&str] = &["KRX", "NXT", "COMBINED", "unspecified"];
+/// The bars `BasicBroker` gives: minutes to a day.
+pub const INTERVALS: &[&str] = &["1m", "3m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"];
+
+#[derive(Clone, Debug)]
+pub struct LoginField {
+    pub name: String,
+    pub span: Span,
+    pub secret: bool,
+    pub optional: bool,
+    pub default: Option<String>,
+    pub prompt: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptType {
+    String,
+    Integer,
+    Number,
+    Boolean,
+}
+
+impl OptType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OptType::String => "string",
+            OptType::Integer => "integer",
+            OptType::Number => "number",
+            OptType::Boolean => "boolean",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct OptionDecl {
+    pub name: String,
+    pub span: Span,
+    pub ty: OptType,
+    pub required: bool,
+    /// The default as written in TOML, kept as JSON text for `info`.
+    pub default: Option<String>,
+    pub choices: Vec<String>,
+}
+
+/// A host by name, with its URL for each environment, or one URL for all.
+#[derive(Clone, Debug)]
+pub struct Host {
+    pub name: String,
+    pub span: Span,
+    pub urls: Vec<(Option<&'static str>, String)>,
+}
+
+pub const ENVIRONMENTS: &[&str] = &["real", "demo"];
+
+impl Reader<'_> {
+    pub(super) fn market(&mut self, entry: Option<&Entry>, anchor: Span) -> Market {
+        let mut m = Market {
+            open: "00:00".into(),
+            close: "24:00".into(),
+            utc_offset: "+00:00".into(),
+            ..Market::default()
+        };
+        let Some(entry) = entry else {
+            self.error(Code::MissingKey, "a spec needs [market]", anchor, "in this spec");
+            return m;
+        };
+        const KEYS: &[&str] = &[
+            "country",
+            "venue",
+            "currency",
+            "open",
+            "close",
+            "utc_offset",
+            "intervals",
+        ];
+        let Some(entries) = self.table(&entry.value, "market", KEYS) else {
+            return m;
+        };
+        for key in ["country", "venue", "currency", "intervals"] {
+            if !entries.iter().any(|e| e.key == key) {
+                self.error(
+                    Code::MissingKey,
+                    format!("[market] needs `{key}`"),
+                    entry.key_span,
+                    "this table",
+                );
+            }
+        }
+        for e in entries {
+            let what = format!("`market.{}`", e.key);
+            if e.key == "intervals" {
+                m.intervals = self.intervals(&e.value);
+                continue;
+            }
+            let Some(text) = self.str_of(&e.value, &what) else {
+                continue;
+            };
+            let choices = match e.key.as_str() {
+                "country" => COUNTRIES,
+                "venue" => VENUES,
+                _ => &[],
+            };
+            if !choices.is_empty() && !choices.contains(&text) {
+                self.error(
+                    Code::UnknownValue,
+                    format!("{what} is one of {}, not `{text}`", choices.join(", ")),
+                    e.value.span,
+                    "here",
+                );
+            }
+            let valid = match e.key.as_str() {
+                "currency" => {
+                    !text.is_empty()
+                        && text.len() <= 8
+                        && text.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                }
+                "open" | "close" => minutes(text, false).is_some(),
+                "utc_offset" => minutes(text, true).is_some(),
+                _ => true,
+            };
+            if !valid {
+                let form = match e.key.as_str() {
+                    "currency" => "a code in capitals, such as \"USD\"",
+                    "utc_offset" => "\"+HH:MM\" or \"-HH:MM\"",
+                    _ => "\"HH:MM\", at most \"24:00\"",
+                };
+                self.error(
+                    Code::BadValue,
+                    format!("{what} is {form}, not `{text}`"),
+                    e.value.span,
+                    "here",
+                );
+            }
+            let text = text.to_string();
+            match e.key.as_str() {
+                "country" => m.country = text,
+                "venue" => m.venue = text,
+                "currency" => m.currency = text,
+                "open" => m.open = text,
+                "close" => m.close = text,
+                _ => m.utc_offset = text,
+            }
+        }
+        if let (Some(open), Some(close)) = (minutes(&m.open, false), minutes(&m.close, false))
+            && close <= open
+        {
+            let span = entries
+                .iter()
+                .find(|e| e.key == "close")
+                .map_or(entry.key_span, |e| e.value.span);
+            self.error(Code::BadValue, "[market] closes before it opens", span, "here");
+        }
+        m
+    }
+
+    fn intervals(&mut self, node: &Node) -> Vec<String> {
+        let Kind::Array(items) = &node.kind else {
+            self.error(
+                Code::WrongType,
+                format!("`market.intervals` is an array, not {}", node.type_name()),
+                node.span,
+                "here",
+            );
+            return vec![];
+        };
+        let mut out: Vec<String> = vec![];
+        for item in items {
+            let Some(text) = self.str_of(item, "an interval") else {
+                continue;
+            };
+            if !INTERVALS.contains(&text) {
+                self.error(
+                    Code::UnknownValue,
+                    format!("an interval is one of {}, not `{text}`", INTERVALS.join(", ")),
+                    item.span,
+                    "here",
+                );
+            } else if out.iter().any(|i| i == text) {
+                self.error(Code::BadValue, format!("`{text}` is listed twice"), item.span, "again");
+            }
+            out.push(text.to_string());
+        }
+        if !out.iter().any(|i| i == "1d") {
+            self.error(
+                Code::NoDailyBars,
+                "`market.intervals` needs \"1d\": a run proves the market day by its daily bar",
+                node.span,
+                "no \"1d\"",
+            );
+        }
+        out
+    }
+
+    pub(super) fn login(&mut self, node: &Node) -> Vec<LoginField> {
+        let mut out = vec![];
+        let Some(entries) = self.any_table(node, "login") else {
+            return out;
+        };
+        for e in entries {
+            self.check_name(e, "a login field");
+            let mut f = LoginField {
+                name: e.key.clone(),
+                span: e.key_span,
+                secret: false,
+                optional: false,
+                default: None,
+                prompt: None,
+            };
+            let path = format!("login.{}", e.key);
+            if let Some(items) = self.table(&e.value, &path, &["secret", "optional", "default", "prompt"]) {
+                for i in items {
+                    let what = format!("`{path}.{}`", i.key);
+                    match i.key.as_str() {
+                        "secret" => f.secret = self.bool_of(&i.value, &what).unwrap_or(false),
+                        "optional" => f.optional = self.bool_of(&i.value, &what).unwrap_or(false),
+                        "default" => f.default = self.str_of(&i.value, &what).map(String::from),
+                        "prompt" => f.prompt = self.str_of(&i.value, &what).map(String::from),
+                        _ => {}
+                    }
+                }
+            }
+            out.push(f);
+        }
+        out
+    }
+
+    pub(super) fn options(&mut self, node: &Node) -> Vec<OptionDecl> {
+        let mut out = vec![];
+        let Some(entries) = self.any_table(node, "options") else {
+            return out;
+        };
+        for e in entries {
+            self.check_name(e, "an option");
+            let path = format!("options.{}", e.key);
+            let mut o = OptionDecl {
+                name: e.key.clone(),
+                span: e.key_span,
+                ty: OptType::String,
+                required: false,
+                default: None,
+                choices: vec![],
+            };
+            let Some(items) = self.table(&e.value, &path, &["type", "required", "default", "choices"]) else {
+                continue;
+            };
+            match items.iter().find(|i| i.key == "type") {
+                None => self.error(
+                    Code::MissingKey,
+                    format!("{} needs `type`", self.section(&path)),
+                    e.key_span,
+                    "this option",
+                ),
+                Some(t) => {
+                    if let Some(text) = self.str_of(&t.value, "`type`") {
+                        o.ty = match text {
+                            "string" => OptType::String,
+                            "integer" => OptType::Integer,
+                            "number" => OptType::Number,
+                            "boolean" => OptType::Boolean,
+                            _ => {
+                                self.error(
+                                    Code::UnknownValue,
+                                    format!("an option's type is string, integer, number or boolean, not `{text}`"),
+                                    t.value.span,
+                                    "here",
+                                );
+                                OptType::String
+                            }
+                        }
+                    }
+                }
+            }
+            for i in items {
+                let what = format!("`{path}.{}`", i.key);
+                match i.key.as_str() {
+                    "required" => o.required = self.bool_of(&i.value, &what).unwrap_or(false),
+                    "default" => o.default = self.option_value(&i.value, o.ty, &what),
+                    "choices" => {
+                        let Kind::Array(list) = &i.value.kind else {
+                            self.error(
+                                Code::WrongType,
+                                format!("{what} is an array of strings"),
+                                i.value.span,
+                                "here",
+                            );
+                            continue;
+                        };
+                        if o.ty != OptType::String {
+                            self.error(Code::BadValue, "only a string option has choices", i.key_span, "here");
+                        }
+                        for c in list {
+                            if let Some(text) = self.str_of(c, "a choice") {
+                                o.choices.push(text.to_string());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let (Some(d), false) = (&o.default, o.choices.is_empty())
+                && !o.choices.iter().any(|c| crate::diag::json_string(c) == *d)
+            {
+                let span = items
+                    .iter()
+                    .find(|i| i.key == "default")
+                    .map_or(e.key_span, |i| i.value.span);
+                self.error(Code::BadValue, "the default is not one of the choices", span, "here");
+            }
+            out.push(o);
+        }
+        out
+    }
+
+    /// A default of the option's type, as JSON text.
+    fn option_value(&mut self, node: &Node, ty: OptType, what: &str) -> Option<String> {
+        let text = match (&node.kind, ty) {
+            (Kind::Str(s), OptType::String) => crate::diag::json_string(s),
+            (Kind::Int(i), OptType::Integer | OptType::Number) => i.to_string(),
+            (Kind::Float, OptType::Number) => self.source[node.span.start..node.span.end].replace('_', ""),
+            (Kind::Bool(b), OptType::Boolean) => b.to_string(),
+            _ => {
+                self.error(
+                    Code::WrongType,
+                    format!("{what} is {}, not {}", ty.as_str(), node.type_name()),
+                    node.span,
+                    "here",
+                );
+                return None;
+            }
+        };
+        Some(text)
+    }
+
+    fn check_name(&mut self, e: &Entry, what: &str) {
+        if !is_name(&e.key) {
+            self.error(
+                Code::BadValue,
+                format!("{what} is named by a lowercase letter, then lowercase letters, digits and `_`"),
+                e.key_span,
+                "here",
+            );
+        }
+    }
+
+    pub(super) fn hosts(&mut self, entry: Option<&Entry>, anchor: Span) -> (Vec<Host>, Vec<&'static str>) {
+        let mut hosts = vec![];
+        let Some(entry) = entry else {
+            self.error(Code::MissingKey, "a spec needs [hosts]", anchor, "in this spec");
+            return (hosts, vec!["real"]);
+        };
+        let Some(entries) = self.any_table(&entry.value, "hosts") else {
+            return (hosts, vec!["real"]);
+        };
+        for e in entries {
+            self.check_name(e, "a host");
+            let mut host = Host {
+                name: e.key.clone(),
+                span: e.key_span,
+                urls: vec![],
+            };
+            match &e.value.kind {
+                Kind::Str(url) => {
+                    self.url(url, e.value.span);
+                    host.urls.push((None, url.clone()));
+                }
+                Kind::Table(by_env) => {
+                    for env in by_env {
+                        let Some(name) = ENVIRONMENTS.iter().find(|n| **n == env.key) else {
+                            self.error(
+                                Code::UnknownKey,
+                                format!("a host's URLs are by environment, real or demo, not `{}`", env.key),
+                                env.key_span,
+                                "here",
+                            );
+                            continue;
+                        };
+                        if let Some(url) = self.str_of(&env.value, "a URL") {
+                            self.url(url, env.value.span);
+                            host.urls.push((Some(*name), url.to_string()));
+                        }
+                    }
+                }
+                _ => self.error(
+                    Code::WrongType,
+                    format!(
+                        "a host is a URL or a table of URLs by environment, not {}",
+                        e.value.type_name()
+                    ),
+                    e.value.span,
+                    "here",
+                ),
+            }
+            hosts.push(host);
+        }
+        let mut environments: Vec<&'static str> = ENVIRONMENTS
+            .iter()
+            .copied()
+            .filter(|env| hosts.iter().any(|h| h.urls.iter().any(|(e, _)| *e == Some(*env))))
+            .collect();
+        if environments.is_empty() {
+            environments.push("real");
+        }
+        for h in &hosts {
+            for env in &environments {
+                if !h.urls.iter().any(|(e, _)| e.is_none() || *e == Some(*env)) {
+                    self.error(
+                        Code::MissingKey,
+                        format!("host `{}` has no URL for `{env}`", h.name),
+                        h.span,
+                        "this host",
+                    );
+                }
+            }
+        }
+        (hosts, environments)
+    }
+
+    /// `https://`, or `http://` to this machine.
+    fn url(&mut self, url: &str, span: Span) {
+        let local = ["http://localhost", "http://127.0.0.1"].iter().any(|p| {
+            url.strip_prefix(p)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+        });
+        let host = url.strip_prefix("https://").unwrap_or("");
+        if !(local || (!host.is_empty() && !host.starts_with('/'))) {
+            self.error(
+                Code::BadValue,
+                format!("a host is an `https://` URL, or `http://` to localhost, not `{url}`"),
+                span,
+                "here",
+            );
+        }
+    }
+}
+
+/// "HH:MM" as minutes from midnight, or with a sign as an offset from UTC.
+pub fn minutes(text: &str, offset: bool) -> Option<i32> {
+    let (sign, rest) = match (offset, text.as_bytes().first()) {
+        (true, Some(b'+')) => (1, &text[1..]),
+        (true, Some(b'-')) => (-1, &text[1..]),
+        (true, _) => return None,
+        (false, _) => (1, text),
+    };
+    let b = rest.as_bytes();
+    if b.len() != 5 || b[2] != b':' || ![0, 1, 3, 4].iter().all(|&i| b[i].is_ascii_digit()) {
+        return None;
+    }
+    let hours: i32 = rest[..2].parse().ok()?;
+    let mins: i32 = rest[3..].parse().ok()?;
+    if mins > 59 || hours * 60 + mins > 24 * 60 {
+        return None;
+    }
+    Some(sign * (hours * 60 + mins))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::minutes;
+    use crate::diag::Code;
+    use crate::spec::tests::{codes, sample_with};
+
+    #[test]
+    fn times_read_as_pyatl_reads_them() {
+        assert_eq!(minutes("09:30", false), Some(570));
+        assert_eq!(minutes("24:00", false), Some(1440));
+        assert_eq!(minutes("-05:00", true), Some(-300));
+        for bad in ["9:30", "24:01", "09:60", "0930"] {
+            assert_eq!(minutes(bad, false), None, "{bad}");
+        }
+        assert_eq!(minutes("09:00", true), None);
+    }
+
+    #[test]
+    fn a_market_is_checked() {
+        let codes_of = |from: &str, to: &str| codes(&sample_with(from, to));
+        assert_eq!(codes_of("country = \"US\"", "country = \"UK\""), [Code::UnknownValue]);
+        assert_eq!(codes_of("close = \"16:00\"", "close = \"09:00\""), [Code::BadValue]);
+        assert_eq!(codes_of("currency = \"USD\"", "currency = \"usd\""), [Code::BadValue]);
+        assert_eq!(
+            codes_of("intervals = [\"1m\", \"1d\"]", "intervals = [\"1m\"]"),
+            [Code::NoDailyBars]
+        );
+        assert_eq!(
+            codes_of("intervals = [\"1m\", \"1d\"]", "intervals = [\"1d\", \"2d\"]"),
+            [Code::UnknownValue]
+        );
+    }
+
+    #[test]
+    fn hosts_are_https_for_every_environment() {
+        let real = "rest = { real = \"https://api.sample.test\", demo = \"https://paper.sample.test\" }";
+        assert_eq!(
+            codes(&sample_with(
+                real,
+                "rest = { real = \"http://api.sample.test\", demo = \"https://p\" }"
+            )),
+            [Code::BadValue]
+        );
+        let data = "data = \"https://data.sample.test\"";
+        assert_eq!(
+            codes(&sample_with(data, "data = { real = \"https://data.sample.test\" }")),
+            [Code::MissingKey]
+        );
+        assert!(codes(&sample_with(data, "data = \"http://localhost:5000\"")).is_empty());
+    }
+
+    #[test]
+    fn options_have_a_type() {
+        let opt = "account = { type = \"string\", required = true }";
+        assert_eq!(
+            codes(&sample_with(opt, "account = { required = true }")),
+            [Code::MissingKey]
+        );
+        assert_eq!(
+            codes(&sample_with(opt, "account = { type = \"map\" }")),
+            [Code::UnknownValue]
+        );
+        assert_eq!(
+            codes(&sample_with(opt, "account = { type = \"integer\", default = \"1\" }")),
+            [Code::WrongType]
+        );
+        assert!(
+            codes(&sample_with(
+                opt,
+                "account = { type = \"string\", choices = [\"a\"], default = \"a\" }"
+            ))
+            .is_empty()
+        );
+        assert_eq!(
+            codes(&sample_with(
+                opt,
+                "account = { type = \"string\", choices = [\"a\"], default = \"b\" }"
+            )),
+            [Code::BadValue]
+        );
+    }
+}

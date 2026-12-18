@@ -1,0 +1,6 @@
+error[missing-binding]: [place] sends no `{price}`: a limit order would not carry its price
+  --> tests/ui/place-without-price.toml:39:2
+   |
+39 | [place]
+   |  ^^^^^ this call
+

@@ -1,0 +1,6 @@
+error[unknown-placeholder]: `{ticker}` is not a value atlbroker knows
+  --> tests/ui/unknown-placeholder.toml:20:23
+   |
+20 | request = { symbol = "{ticker}" }
+   |                       ^^^^^^^^ unknown
+

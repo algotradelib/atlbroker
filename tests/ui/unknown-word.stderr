@@ -1,0 +1,7 @@
+error[unknown-word]: `prcie` is not a word quote reads: symbol, price, volume, date, time
+  --> tests/ui/unknown-word.toml:20:21
+   |
+20 | response = { last = "prcie" }
+   |                     ^^^^^^^ unknown
+   = did you mean `price`?
+

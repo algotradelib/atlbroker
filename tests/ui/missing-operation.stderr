@@ -1,0 +1,6 @@
+error[missing-operation]: a broker needs [instrument]: every operation of the profile but buying_power
+ --> tests/ui/missing-operation.toml:2:1
+  |
+2 | name = "ui"
+  | ^^^^ in this spec
+

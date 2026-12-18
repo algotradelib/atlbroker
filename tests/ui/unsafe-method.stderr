@@ -1,0 +1,6 @@
+error[unsafe-method]: [cancel] sends an order: it is never GET, which a client may send twice
+  --> tests/ui/unsafe-method.toml:18:10
+   |
+18 | method = "GET"
+   |          ^^^^^ an order sent as GET
+

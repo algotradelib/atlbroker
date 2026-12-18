@@ -1,0 +1,1 @@
+{"severity":"error","code":"unbound-placeholder","message":"[quote] has no value for `{quantity}`","file":"tests/ui/unbound-placeholder.toml","span":{"start":{"line":20,"column":41},"end":{"line":20,"column":51},"byte_start":282,"byte_end":292},"label":"not bound here","notes":[]}

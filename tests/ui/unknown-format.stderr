@@ -1,0 +1,6 @@
+error[unknown-format]: `YYYY-QQ` is not a format of `{before}`: a pattern of YYYY, MM, DD, HH, mm, ss and SSS (such as YYYYMMDD or HH:mm:ss), RFC 3339, epoch s or epoch ms
+  --> tests/ui/unknown-format.toml:20:22
+   |
+20 | request = { until = "{before YYYY-QQ?}" }
+   |                      ^^^^^^^^^^^^^^^^^ here
+

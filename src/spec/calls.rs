@@ -1,0 +1,437 @@
+//! The operations' sections and `[token]`: where a call goes and what it sends.
+
+use super::hosts::ENVIRONMENTS;
+use super::outcomes::{Pred, Refusal};
+use super::tables::Mapped;
+use super::template::Template;
+use super::{Op, Reader};
+use crate::diag::{Code, Span};
+use crate::toml::{Entry, Kind, Node};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+/// Where the request's fields go: the query string, a JSON body or a form body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Body {
+    Query,
+    Json,
+    Form,
+}
+
+pub const SIDES: &[&str] = &["buy", "sell"];
+
+/// One case of a value that differs by environment, by side, or by both (environment first).
+#[derive(Clone, Debug)]
+pub struct Case<T> {
+    pub env: Option<&'static str>,
+    pub side: Option<&'static str>,
+    pub span: Span,
+    pub value: T,
+}
+
+#[derive(Clone, Debug)]
+pub struct Varied<T> {
+    pub cases: Vec<Case<T>>,
+}
+
+impl<T> Varied<T> {
+    /// The value sent for an environment and a side, or none when the spec gives none.
+    pub fn pick(&self, env: &str, side: Option<&str>) -> Option<&T> {
+        self.cases
+            .iter()
+            .find(|c| c.env.is_none_or(|e| e == env) && c.side.is_none_or(|s| side == Some(s)))
+            .map(|c| &c.value)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.cases.iter().map(|c| &c.value)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum PathPiece {
+    Lit(String),
+    /// A request field sent in the path.
+    Field(String, Span),
+}
+
+/// A header or a request field.
+#[derive(Clone, Debug)]
+pub struct Field {
+    pub name: String,
+    pub span: Span,
+    pub value: Varied<Template>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Call {
+    /// None for `[token]`.
+    pub op: Option<Op>,
+    pub section: String,
+    pub span: Span,
+    pub host: Option<(String, Span)>,
+    pub method: Method,
+    pub method_span: Span,
+    pub path: Varied<Vec<PathPiece>>,
+    pub headers: Vec<Field>,
+    pub request: Vec<Field>,
+    pub body: Body,
+    pub response: Vec<Mapped>,
+    pub paging: Option<(String, Span)>,
+    pub ok: Option<Pred>,
+    pub refused: Vec<Refusal>,
+    pub incomplete: Option<String>,
+}
+
+impl Call {
+    pub fn name(&self) -> &str {
+        self.op.map_or("token", Op::name)
+    }
+
+    /// The fields and headers sent for an environment and a side, with the request fields the path takes.
+    pub fn sent(&self, env: &str, side: Option<&str>) -> Vec<(&Field, &Template)> {
+        self.request
+            .iter()
+            .chain(&self.headers)
+            .filter_map(|f| f.value.pick(env, side).map(|t| (f, t)))
+            .collect()
+    }
+}
+
+impl Reader<'_> {
+    pub(super) fn call(&mut self, entry: &Entry, op: Option<Op>) -> Call {
+        let section = self.section(&entry.key);
+        let mut known = vec![
+            "doc", "host", "method", "path", "headers", "request", "body", "response", "ok", "refused",
+        ];
+        if op.is_some_and(Op::pages) {
+            known.push("paging");
+        }
+        if op.is_some_and(Op::is_listing) {
+            known.push("incomplete");
+        }
+        let mut call = Call {
+            op,
+            section: section.clone(),
+            span: entry.key_span,
+            host: None,
+            method: Method::Get,
+            method_span: entry.key_span,
+            path: Varied { cases: vec![] },
+            headers: vec![],
+            request: vec![],
+            body: Body::Query,
+            response: vec![],
+            paging: None,
+            ok: None,
+            refused: vec![],
+            incomplete: None,
+        };
+        let Some(entries) = self.table(&entry.value, &entry.key, &known) else {
+            return call;
+        };
+        let sided = op.is_some_and(Op::is_order);
+        let mut body = None;
+        let missing: Vec<String> = ["method", "path"]
+            .into_iter()
+            .filter(|k| !entries.iter().any(|e| e.key == *k))
+            .map(|k| format!("`{k}`"))
+            .collect();
+        if !missing.is_empty() {
+            let keys = missing.join(" and ");
+            let message = if op == Some(Op::BuyingPower) {
+                format!("{section} declares buying power without its call: give {keys}, or leave the section out")
+            } else {
+                format!("{section} needs {keys}")
+            };
+            self.error(Code::MissingKey, message, entry.key_span, "this call");
+        }
+        for e in entries {
+            let what = format!("`{}.{}`", entry.key, e.key);
+            match e.key.as_str() {
+                "doc" => {
+                    self.str_of(&e.value, &what);
+                }
+                "host" => call.host = self.str_of(&e.value, &what).map(|h| (h.to_string(), e.value.span)),
+                "method" => {
+                    call.method_span = e.value.span;
+                    if let Some(m) = self.str_of(&e.value, &what) {
+                        call.method = match m {
+                            "GET" => Method::Get,
+                            "POST" => Method::Post,
+                            "PUT" => Method::Put,
+                            "PATCH" => Method::Patch,
+                            "DELETE" => Method::Delete,
+                            _ => {
+                                self.error(
+                                    Code::UnknownValue,
+                                    format!("a method is GET, POST, PUT, PATCH or DELETE, not `{m}`"),
+                                    e.value.span,
+                                    "here",
+                                );
+                                Method::Post
+                            }
+                        };
+                        if call.method == Method::Get && sided {
+                            self.error(
+                                Code::UnsafeMethod,
+                                format!("{section} sends an order: it is never GET, which a client may send twice"),
+                                e.value.span,
+                                "an order sent as GET",
+                            );
+                        }
+                    }
+                }
+                "path" => call.path = self.varied(&e.value, &what, sided, &mut |r, n| r.path(n)),
+                "headers" => call.headers = self.fields(&e.value, &format!("{}.headers", entry.key), sided),
+                "request" => call.request = self.fields(&e.value, &format!("{}.request", entry.key), sided),
+                "body" => {
+                    body = self.str_of(&e.value, &what).and_then(|b| match b {
+                        "query" => Some(Body::Query),
+                        "json" => Some(Body::Json),
+                        "form" => Some(Body::Form),
+                        _ => {
+                            self.error(
+                                Code::UnknownValue,
+                                format!("`body` is query, json or form, not `{b}`"),
+                                e.value.span,
+                                "here",
+                            );
+                            None
+                        }
+                    });
+                    if body.is_some_and(|b| b != Body::Query) && call.method == Method::Get {
+                        self.error(Code::BadValue, "a GET request has no body", e.value.span, "here");
+                    }
+                }
+                "response" => call.response = self.mapping(&e.value, &format!("{}.response", entry.key), op),
+                "paging" => call.paging = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
+                "incomplete" => call.incomplete = self.str_of(&e.value, &what).map(String::from),
+                "ok" => call.ok = self.pred(&e.value, &what),
+                "refused" if sided => call.refused = self.refusals(&e.value, &format!("{}.refused", entry.key)),
+                "refused" => {
+                    let message = if op.is_some_and(Op::is_listing) {
+                        format!(
+                            "{section} lists orders and refuses none: a listed order's status is read through [values]"
+                        )
+                    } else {
+                        format!("{section} refuses nothing: only place and cancel list the broker's refusals")
+                    };
+                    self.error(Code::MisplacedRefusal, message, e.key_span, "here");
+                }
+                _ => {}
+            }
+        }
+        call.body = body.unwrap_or(match call.method {
+            Method::Get | Method::Delete => Body::Query,
+            _ => Body::Json,
+        });
+        call
+    }
+
+    /// Headers or request fields: each a template, or templates by environment and side.
+    pub(super) fn fields(&mut self, node: &Node, path: &str, sided: bool) -> Vec<Field> {
+        let Some(entries) = self.any_table(node, path) else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for e in entries {
+            let what = format!("`{path}.{}`", e.key);
+            let value = self.varied(&e.value, &what, sided, &mut |r, n| r.template(n, &what));
+            out.push(Field {
+                name: e.key.clone(),
+                span: e.key_span,
+                value,
+            });
+        }
+        out
+    }
+
+    /// A value, or a table of values by environment (`real`, `demo`), by side (`buy`, `sell`), or by both.
+    pub(super) fn varied<T>(
+        &mut self,
+        node: &Node,
+        what: &str,
+        sided: bool,
+        leaf: &mut dyn FnMut(&mut Self, &Node) -> Option<T>,
+    ) -> Varied<T> {
+        let mut cases = vec![];
+        self.cases(node, what, sided, None, true, leaf, &mut cases);
+        Varied { cases }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cases<T>(
+        &mut self,
+        node: &Node,
+        what: &str,
+        sided: bool,
+        env: Option<&'static str>,
+        by_env: bool,
+        leaf: &mut dyn FnMut(&mut Self, &Node) -> Option<T>,
+        out: &mut Vec<Case<T>>,
+    ) {
+        let Kind::Table(entries) = &node.kind else {
+            if let Some(value) = leaf(self, node) {
+                out.push(Case {
+                    env,
+                    side: None,
+                    span: node.span,
+                    value,
+                });
+            }
+            return;
+        };
+        let envs = entries.iter().all(|e| ENVIRONMENTS.contains(&e.key.as_str()));
+        let sides = entries.iter().all(|e| SIDES.contains(&e.key.as_str()));
+        if entries.is_empty() || !(envs && by_env || sides) {
+            let allowed = if by_env {
+                "real and demo, or buy and sell"
+            } else {
+                "buy and sell"
+            };
+            self.error(
+                Code::UnknownKey,
+                format!("{what} is a value, or a table by {allowed}"),
+                node.span,
+                "here",
+            );
+            return;
+        }
+        let mut sides_reported = false;
+        for e in entries {
+            if envs && by_env {
+                let env = ENVIRONMENTS.iter().find(|n| **n == e.key).copied();
+                self.cases(&e.value, what, sided, env, false, leaf, out);
+                continue;
+            }
+            if !sided {
+                if std::mem::replace(&mut sides_reported, true) {
+                    continue;
+                }
+                self.error(
+                    Code::NoSide,
+                    format!("{what} differs by side, but the call has no side: only place and cancel do"),
+                    e.key_span,
+                    "a side",
+                );
+                continue;
+            }
+            let side = SIDES.iter().find(|s| **s == e.key).copied();
+            match &e.value.kind {
+                Kind::Table(_) => self.error(
+                    Code::WrongType,
+                    format!("{what} for one side is a value, not a table"),
+                    e.value.span,
+                    "here",
+                ),
+                _ => {
+                    if let Some(value) = leaf(self, &e.value) {
+                        out.push(Case {
+                            env,
+                            side,
+                            span: e.key_span,
+                            value,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// A path: `/` then literal text and `{field}`, each a request field sent in the path.
+    fn path(&mut self, node: &Node) -> Option<Vec<PathPiece>> {
+        let text = self.str_of(node, "a path")?;
+        if !text.starts_with('/') {
+            self.error(
+                Code::BadValue,
+                format!("a path starts with `/`, not `{text}`"),
+                node.span,
+                "here",
+            );
+            return None;
+        }
+        let base = self.contents(node, text);
+        let mut pieces = vec![];
+        let mut rest = text;
+        let mut offset = 0;
+        while let Some(open) = rest.find('{') {
+            if open > 0 {
+                pieces.push(PathPiece::Lit(rest[..open].to_string()));
+            }
+            let Some(close) = rest[open..].find('}') else {
+                let span = base.map_or(node.span, |b| Span::new(b + offset + open, b + offset + open + 1));
+                self.error(Code::BadPlaceholder, "a `{` is not closed", span, "opened here");
+                return None;
+            };
+            let span = base.map_or(node.span, |b| {
+                Span::new(b + offset + open, b + offset + open + close + 1)
+            });
+            pieces.push(PathPiece::Field(rest[open + 1..open + close].to_string(), span));
+            offset += open + close + 1;
+            rest = &rest[open + close + 1..];
+        }
+        if !rest.is_empty() {
+            pieces.push(PathPiece::Lit(rest.to_string()));
+        }
+        Some(pieces)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::diag::Code;
+    use crate::spec::tests::{codes, read_text, sample_with};
+    use crate::spec::{Body, Op};
+
+    #[test]
+    fn an_order_is_never_get() {
+        let text = sample_with("method = \"DELETE\"", "method = \"GET\"");
+        assert_eq!(codes(&text), [Code::UnsafeMethod]);
+    }
+
+    #[test]
+    fn a_side_needs_an_order() {
+        let text = sample_with(
+            "path = \"/v1/quote/{code}\"",
+            "path = { buy = \"/v1/quote/{code}\", sell = \"/q\" }",
+        );
+        assert_eq!(codes(&text), [Code::NoSide]);
+    }
+
+    #[test]
+    fn values_pick_by_environment_and_side() {
+        let spec = read_text(crate::spec::tests::SAMPLE).unwrap();
+        let place = spec.call(Op::Place).unwrap();
+        let tr = |env, side| {
+            place
+                .headers
+                .iter()
+                .find(|h| h.name == "tr_id")
+                .and_then(|h| h.value.pick(env, Some(side)))
+                .map(|t| format!("{:?}", t.pieces))
+        };
+        assert!(tr("real", "buy").unwrap().contains("TB"));
+        assert!(tr("demo", "sell").unwrap().contains("VS"));
+        assert_eq!(place.body, Body::Json);
+    }
+
+    #[test]
+    fn buying_power_needs_its_call() {
+        let text = sample_with("path = \"/v1/accounts/{account}/cash\"\n", "");
+        let d = read_text(&text).unwrap_err();
+        assert_eq!(d[0].code, Code::MissingKey);
+        assert!(
+            d[0].message.contains("declares buying power without its call"),
+            "{}",
+            d[0].message
+        );
+    }
+}

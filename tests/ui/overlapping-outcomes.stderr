@@ -1,0 +1,6 @@
+error[overlapping-outcomes]: refusal `declined` of [place] can match a reply that `ok` reads as a success: state a status or a field value that keeps them apart
+  --> tests/ui/overlapping-outcomes.toml:44:13
+   |
+44 | refused = { declined = { code = ["E1"] } }
+   |             ^^^^^^^^ this refusal
+

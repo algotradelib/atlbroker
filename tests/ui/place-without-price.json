@@ -1,0 +1,1 @@
+{"severity":"error","code":"missing-binding","message":"[place] sends no `{price}`: a limit order would not carry its price","file":"tests/ui/place-without-price.toml","span":{"start":{"line":39,"column":2},"end":{"line":39,"column":7},"byte_start":721,"byte_end":726},"label":"this call","notes":[]}

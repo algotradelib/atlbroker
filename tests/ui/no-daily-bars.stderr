@@ -1,0 +1,6 @@
+error[no-daily-bars]: `market.intervals` needs "1d": a run proves the market day by its daily bar
+ --> tests/ui/no-daily-bars.toml:8:13
+  |
+8 | intervals = ["1m"]
+  |             ^^^^^^ no "1d"
+

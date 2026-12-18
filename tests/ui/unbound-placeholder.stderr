@@ -1,0 +1,6 @@
+error[unbound-placeholder]: [quote] has no value for `{quantity}`
+  --> tests/ui/unbound-placeholder.toml:20:41
+   |
+20 | request = { symbol = "{symbol}", qty = "{quantity}" }
+   |                                         ^^^^^^^^^^ not bound here
+

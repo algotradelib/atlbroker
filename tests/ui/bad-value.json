@@ -1,0 +1,1 @@
+{"severity":"error","code":"bad-value","message":"`market.open` is \"HH:MM\", at most \"24:00\", not `9:00`","file":"tests/ui/bad-value.toml","span":{"start":{"line":8,"column":8},"end":{"line":8,"column":14},"byte_start":94,"byte_end":100},"label":"here","notes":[]}

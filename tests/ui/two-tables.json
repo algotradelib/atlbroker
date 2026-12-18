@@ -1,0 +1,1 @@
+{"severity":"error","code":"two-tables","message":"[place] sends `{order_type}` in `type` and in `X-Type` through tables of different words: the orders it accepts would depend on which one is read","file":"tests/ui/two-tables.toml","span":{"start":{"line":42,"column":13},"end":{"line":42,"column":19},"byte_start":814,"byte_end":820},"label":"a second table","notes":[]}

@@ -1,0 +1,1 @@
+{"severity":"error","code":"absent-value","message":"`{price}` may have no value: write `{price?}` to leave it out, or `{price or TEXT}`","file":"tests/ui/absent-value.toml","span":{"start":{"line":42,"column":108},"end":{"line":42,"column":115},"byte_start":864,"byte_end":871},"label":"may be absent","notes":[]}

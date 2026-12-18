@@ -1,0 +1,1 @@
+{"severity":"error","code":"unknown-word","message":"`prcie` is not a word quote reads: symbol, price, volume, date, time","file":"tests/ui/unknown-word.toml","span":{"start":{"line":20,"column":21},"end":{"line":20,"column":28},"byte_start":257,"byte_end":264},"label":"unknown","notes":["did you mean `price`?"]}

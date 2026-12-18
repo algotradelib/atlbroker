@@ -1,0 +1,1 @@
+{"severity":"error","code":"toml-syntax","message":"unclosed table, expected `]`","file":"tests/ui/toml-syntax.toml","span":{"start":{"line":3,"column":8},"end":{"line":3,"column":8},"byte_start":56,"byte_end":56},"label":"here","notes":[]}

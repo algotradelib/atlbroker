@@ -1,0 +1,6 @@
+error[wrong-type]: `name` is a string, not an integer
+ --> tests/ui/wrong-type.toml:2:8
+  |
+2 | name = 1
+  |        ^ here
+

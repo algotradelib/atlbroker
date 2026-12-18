@@ -1,0 +1,134 @@
+# Replies
+
+## `[response]`
+
+How every reply reads:
+
+```toml
+[response]
+ok = { rt_cd = "0" }
+code = "msg_cd"
+message = "msg1"
+unauthorized = { msg_cd = ["EGW00121", "EGW00123"] }
+rate_limited = { status = 429 }
+```
+
+| Key | Value |
+| --- | --- |
+| `ok` | the replies that are a success, as [conditions](#conditions); required |
+| `code` | the field that holds an error's code |
+| `message` | the field that holds an error's text |
+| `unauthorized` | the replies that say the token or the login is refused, conditions or a list of them |
+| `rate_limited` | the replies that say to wait, conditions or a list of them |
+
+A field is named by its path from the reply's root, dotted: `error.code`.
+A success is a 2xx reply whatever `ok` says; `ok` says which 2xx replies.
+`unauthorized` is read on reads only: after an order is sent, a refused token is no refusal of the order.
+
+## Conditions
+
+A table of fields and the values each must have, every one of them:
+
+```toml
+ok = { status = "2xx", return_code = 0 }
+```
+
+| Key | Value |
+| --- | --- |
+| `status` | the HTTP status, a number or a class such as `"4xx"`, or a list of them |
+| `code`, `message` | the fields `[response]` names so |
+| a field's path | a string, an integer or a boolean, or a list of them |
+
+A value may differ by environment, as a table by `real` and `demo`.
+A value is compared as text, so `0` and `"0"` are the same.
+There is no wildcard: a value such as `"*"` would also stand for a reply that lacks the field, so a condition lists the values the document gives.
+
+## Words
+
+`response` gives what a reply's fields mean, each a plain word:
+
+```toml
+response.output = { stck_prpr = "price", stck_cntg_hour = "time HHmmss" }
+```
+
+A table under a field holds the fields of an object, or of each row when the field is an array; dotted keys reach further.
+A word that is a date or a time is followed by its [format](calls.md#formats).
+
+| Section | Words (required in bold) |
+| --- | --- |
+| `[token]` | **token**, expires_in, expires_at |
+| `[quote]` | symbol, **price**, volume, date, time |
+| `[bars]` | **date** or **time**, **open**, **high**, **low**, **close**, **volume**, traded_value |
+| `[holdings]` | **symbol**, name, **quantity**, sellable, average_price, last_price, market_value, profit_loss |
+| `[instrument]` | symbol, name, lot, tick |
+| `[buying_power]` | **cash**, currency |
+| `[place]`, `[cancel]` | order_id, branch, symbol |
+| `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, filled, remaining, average_price, ordered_at, date, time |
+
+`[place]` and the two listings also read every part of the order's reference.
+
+A reply field read as `side`, `order_type`, `time_in_force` or `status` goes through the field's [value table](calls.md#value-tables), if it has one, whose words are of that kind.
+A status is one of `open`, `partially filled`, `filled`, `canceled`, `rejected`, `expired`, `cancel pending`, `replace pending` and `replaced`.
+A listed order's status is read only so: a listing refuses nothing, and a refusal is only an order call's.
+
+## Refusals
+
+Place and cancel list the replies that prove the broker declined the order, each under a name:
+
+```toml
+[place.refused]
+declined = { status = 400, code = ["E1001"] }
+
+[cancel.refused]
+too_late = { status = 200, result = "9", code = ["E2001"], acknowledgement = { "data.qty" = 0 } }
+```
+
+A refusal is listed only where the broker's document says the order was declined.
+After an order is sent, any other failure leaves its outcome unknown, whatever its status, so a run reads the account before it decides.
+A refusal may be a status alone where the broker refuses before any route, such as a 401 from its gateway.
+
+`acknowledgement` names the fields that carry an acknowledgement, and the forms in which they are empty: `""` is absent or the empty text, and `0` is also a number zero or a text of zeros.
+A reply with any of them outside its empty forms is not a refusal.
+
+No reply may be both a success and a refusal: a refusal states a status or a field value that `ok` cannot have.
+
+## Order references
+
+`[orders]` says how a reference names an order, the same in a placement's reply, in both listings and in a cancel:
+
+```toml
+[orders]
+reference = "{branch}:{order_id}"
+unique_references = true
+```
+
+`reference` is made of the words `order_id`, `branch` and `symbol`, each once and `order_id` always, with a separator between two of them, so that a cancel splits it back; `{order_id}` by default.
+`unique_references` states that the broker never reuses a reference in the account, even on a later day; `false` by default.
+
+## Pages
+
+A section of `[paging]` is a rule a call names with `paging`:
+
+```toml
+[paging.cont]
+request = { "headers.cont-yn" = { next = "Y" } }
+more = { "headers.cont-yn" = ["Y"] }
+last = { "headers.cont-yn" = ["N"] }
+absent = "last"
+carry = { "headers.next-key" = "headers.next-key" }
+```
+
+| Key | Value |
+| --- | --- |
+| `request` | fields sent on each page: `first` on the first, none when absent, and `next` on the others |
+| `more` | one reply field and the values that say another page follows |
+| `last` | the same field's values that say this page is the last |
+| `absent` | `"last"`: a reply without the `more` field is the last page |
+| `carry` | request fields and the reply fields they are sent back from, such as a cursor |
+| `full_page` | a page of this many rows makes the listing incomplete |
+| `max_pages` | the most pages a listing reads |
+
+`headers.NAME` names a header, in a request or a reply.
+With `more`, only a value of `more` with what the next request needs goes on, and only a value of `last`, or a missing field with `absent = "last"`, ends the listing; any other value makes it incomplete.
+Without `more`, a listing goes on while a carried field has a value and ends when none has.
+A listing that is incomplete, or stops at `max_pages` with more offered, is never read as the absence of an order.

@@ -1,0 +1,6 @@
+error[missing-binding]: [cancel] sends no `{order_id}`: the cancel would not name the order
+  --> tests/ui/cancel-without-reference.toml:45:2
+   |
+45 | [cancel]
+   |  ^^^^^^ this call
+

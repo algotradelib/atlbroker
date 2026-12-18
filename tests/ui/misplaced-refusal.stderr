@@ -1,0 +1,6 @@
+error[misplaced-refusal]: [order_history] lists orders and refuses none: a listed order's status is read through [values]
+  --> tests/ui/misplaced-refusal.toml:20:1
+   |
+20 | refused = { rejected = { state = "1", code = ["S607"] } }
+   | ^^^^^^^ here
+

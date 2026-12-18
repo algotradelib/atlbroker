@@ -1,0 +1,6 @@
+error[no-side]: `quote.path` differs by side, but the call has no side: only place and cancel do
+  --> tests/ui/no-side.toml:19:10
+   |
+19 | path = { buy = "/quote/bid", sell = "/quote/ask" }
+   |          ^^^ a side
+

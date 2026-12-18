@@ -1,0 +1,6 @@
+error[api-array]: a file holds one broker: write `[api]`, not `[[api]]`
+ --> tests/ui/api-array.toml:4:3
+  |
+4 | [[api]]
+  |   ^^^ an array of tables
+

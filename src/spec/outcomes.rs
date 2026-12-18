@@ -1,0 +1,362 @@
+//! Outcomes: `[response]`, the replies that are a success, and the refusals an order call lists.
+
+use super::Reader;
+use super::hosts::ENVIRONMENTS;
+use crate::diag::{Code, Span};
+use crate::toml::{Entry, Kind, Node};
+
+/// A value a condition admits: an HTTP status range, or a field's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lit {
+    Status(u16, u16),
+    Text(String),
+}
+
+/// `key = value`: `status`, `code` or `message` (the fields `[response]` names), or a field's path.
+#[derive(Clone, Debug)]
+pub struct Cond {
+    pub key: String,
+    pub span: Span,
+    /// The values, each for every environment or for one.
+    pub lits: Vec<(Option<&'static str>, Lit)>,
+}
+
+/// A reply matches when every condition holds.
+#[derive(Clone, Debug)]
+pub struct Pred {
+    pub conds: Vec<Cond>,
+    pub span: Span,
+}
+
+/// An acknowledgement field and its empty forms: absent and `""` always, and with `zero` an all-zero number or text.
+#[derive(Clone, Debug)]
+pub struct Ack {
+    pub path: String,
+    pub span: Span,
+    pub zero: bool,
+}
+
+/// A reply that proves the broker declined the order.
+#[derive(Clone, Debug)]
+pub struct Refusal {
+    pub name: String,
+    pub span: Span,
+    pub pred: Pred,
+    pub acknowledgement: Vec<Ack>,
+}
+
+/// How every reply reads.
+#[derive(Clone, Debug, Default)]
+pub struct Envelope {
+    pub ok: Option<Pred>,
+    pub code: Option<(String, Span)>,
+    pub message: Option<(String, Span)>,
+    pub unauthorized: Vec<Pred>,
+    pub rate_limited: Vec<Pred>,
+}
+
+impl Reader<'_> {
+    pub(super) fn envelope(&mut self, entry: Option<&Entry>, anchor: Span) -> Envelope {
+        let mut out = Envelope::default();
+        let Some(entry) = entry else {
+            self.error(Code::MissingKey, "a spec needs [response]", anchor, "in this spec");
+            return out;
+        };
+        const KEYS: &[&str] = &["ok", "code", "message", "unauthorized", "rate_limited"];
+        let Some(entries) = self.table(&entry.value, "response", KEYS) else {
+            return out;
+        };
+        if !entries.iter().any(|e| e.key == "ok") {
+            self.error(Code::MissingKey, "[response] needs `ok`", entry.key_span, "this table");
+        }
+        for e in entries {
+            let what = format!("`response.{}`", e.key);
+            match e.key.as_str() {
+                "ok" => out.ok = self.pred(&e.value, &what),
+                "code" => out.code = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
+                "message" => out.message = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
+                "unauthorized" => out.unauthorized = self.preds(&e.value, &what),
+                "rate_limited" => out.rate_limited = self.preds(&e.value, &what),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn preds(&mut self, node: &Node, what: &str) -> Vec<Pred> {
+        match &node.kind {
+            Kind::Array(items) => items.iter().filter_map(|i| self.pred(i, what)).collect(),
+            _ => self.pred(node, what).into_iter().collect(),
+        }
+    }
+
+    /// A table of conditions.
+    pub(super) fn pred(&mut self, node: &Node, what: &str) -> Option<Pred> {
+        let Kind::Table(entries) = &node.kind else {
+            self.error(
+                Code::WrongType,
+                format!("{what} is a table of conditions, not {}", node.type_name()),
+                node.span,
+                "here",
+            );
+            return None;
+        };
+        let mut conds = vec![];
+        for e in entries {
+            if let Some(c) = self.cond(e, what) {
+                conds.push(c);
+            }
+        }
+        Some(Pred { conds, span: node.span })
+    }
+
+    fn cond(&mut self, e: &Entry, what: &str) -> Option<Cond> {
+        let status = e.key == "status";
+        let mut lits = vec![];
+        match &e.value.kind {
+            Kind::Table(by_env) => {
+                for env in by_env {
+                    let Some(name) = ENVIRONMENTS.iter().find(|n| **n == env.key) else {
+                        self.error(
+                            Code::UnknownKey,
+                            format!("a condition differs by environment, real or demo, not `{}`", env.key),
+                            env.key_span,
+                            "here",
+                        );
+                        continue;
+                    };
+                    self.lits(&env.value, status, Some(name), what, &mut lits);
+                }
+            }
+            _ => self.lits(&e.value, status, None, what, &mut lits),
+        }
+        Some(Cond {
+            key: e.key.clone(),
+            span: e.key_span,
+            lits,
+        })
+    }
+
+    fn lits(
+        &mut self,
+        node: &Node,
+        status: bool,
+        env: Option<&'static str>,
+        what: &str,
+        out: &mut Vec<(Option<&'static str>, Lit)>,
+    ) {
+        if let Kind::Array(items) = &node.kind {
+            for i in items {
+                if let Some(l) = self.lit(i, status, what) {
+                    out.push((env, l));
+                }
+            }
+        } else if let Some(l) = self.lit(node, status, what) {
+            out.push((env, l));
+        }
+    }
+
+    fn lit(&mut self, node: &Node, status: bool, what: &str) -> Option<Lit> {
+        let text = match &node.kind {
+            Kind::Str(s) => s.clone(),
+            Kind::Int(i) => i.to_string(),
+            Kind::Bool(b) => b.to_string(),
+            _ => {
+                self.error(
+                    Code::WrongType,
+                    format!(
+                        "a value in {what} is a string, an integer or a boolean, not {}",
+                        node.type_name()
+                    ),
+                    node.span,
+                    "here",
+                );
+                return None;
+            }
+        };
+        if text == "*" {
+            self.error(
+                Code::Wildcard,
+                "a wildcard also stands for a reply that lacks the field: list the values the document gives",
+                node.span,
+                "a wildcard",
+            );
+            return None;
+        }
+        if !status {
+            return Some(Lit::Text(text));
+        }
+        let class = text
+            .strip_suffix("xx")
+            .and_then(|d| d.parse::<u16>().ok())
+            .filter(|d| (1..=5).contains(d));
+        match (&node.kind, class, text.parse::<u16>()) {
+            (Kind::Str(_), Some(d), _) => Some(Lit::Status(d * 100, d * 100 + 99)),
+            (Kind::Int(_), _, Ok(n)) if (100..=599).contains(&n) => Some(Lit::Status(n, n)),
+            _ => {
+                self.error(
+                    Code::BadValue,
+                    format!("a status is a number from 100 to 599, or a class such as \"4xx\", not `{text}`"),
+                    node.span,
+                    "here",
+                );
+                None
+            }
+        }
+    }
+
+    /// `[place.refused.NAME]`: each a condition table, with the acknowledgement fields that must be empty.
+    pub(super) fn refusals(&mut self, node: &Node, path: &str) -> Vec<Refusal> {
+        let Some(entries) = self.any_table(node, path) else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for e in entries {
+            let what = format!("`{path}.{}`", e.key);
+            let Kind::Table(items) = &e.value.kind else {
+                self.error(
+                    Code::WrongType,
+                    format!("{what} is a table of conditions, not {}", e.value.type_name()),
+                    e.value.span,
+                    "here",
+                );
+                continue;
+            };
+            let mut conds = vec![];
+            let mut acknowledgement = vec![];
+            for i in items {
+                if i.key == "acknowledgement" {
+                    acknowledgement = self.acks(&i.value, &format!("{what}.acknowledgement"));
+                } else if let Some(c) = self.cond(i, &what) {
+                    conds.push(c);
+                }
+            }
+            out.push(Refusal {
+                name: e.key.clone(),
+                span: e.key_span,
+                pred: Pred {
+                    conds,
+                    span: e.value.span,
+                },
+                acknowledgement,
+            });
+        }
+        out
+    }
+
+    fn acks(&mut self, node: &Node, what: &str) -> Vec<Ack> {
+        let Kind::Table(entries) = &node.kind else {
+            self.error(
+                Code::WrongType,
+                format!("{what} is a table of fields and their empty forms"),
+                node.span,
+                "here",
+            );
+            return vec![];
+        };
+        let mut out = vec![];
+        for e in entries {
+            let forms: Vec<&Node> = match &e.value.kind {
+                Kind::Array(items) => items.iter().collect(),
+                _ => vec![&e.value],
+            };
+            let mut zero = false;
+            for f in forms {
+                match &f.kind {
+                    Kind::Str(s) if s.is_empty() => {}
+                    Kind::Int(0) => zero = true,
+                    _ => self.error(
+                        Code::UnknownValue,
+                        "an acknowledgement's empty form is \"\" (absent or empty) or 0 (also all zeros)",
+                        f.span,
+                        "here",
+                    ),
+                }
+            }
+            out.push(Ack {
+                path: e.key.clone(),
+                span: e.key_span,
+                zero,
+            });
+        }
+        out
+    }
+}
+
+/// The statuses a predicate admits: those it states, or `default`.
+fn statuses(p: &Pred, default: (u16, u16)) -> Vec<(u16, u16)> {
+    let stated: Vec<(u16, u16)> = p
+        .conds
+        .iter()
+        .filter(|c| c.key == "status")
+        .flat_map(|c| &c.lits)
+        .filter_map(|(_, l)| match l {
+            Lit::Status(a, b) => Some((*a, *b)),
+            Lit::Text(_) => None,
+        })
+        .collect();
+    if p.conds.iter().any(|c| c.key == "status") {
+        stated
+    } else {
+        vec![default]
+    }
+}
+
+/// Whether one reply could match both: no condition on the same field keeps them apart.
+/// A success is a 2xx reply whatever `ok` says, so an `ok` without a status admits only 2xx.
+pub fn may_overlap(ok: &Pred, refusal: &Pred, field_of: &dyn Fn(&str) -> String) -> bool {
+    let a = statuses(ok, (200, 299));
+    let b = statuses(refusal, (100, 599));
+    if !a.iter().any(|(lo, hi)| b.iter().any(|(l2, h2)| lo <= h2 && l2 <= hi)) {
+        return false;
+    }
+    for x in ok.conds.iter().filter(|c| c.key != "status") {
+        for y in refusal.conds.iter().filter(|c| c.key != "status") {
+            if field_of(&x.key) != field_of(&y.key) {
+                continue;
+            }
+            let shared = x.lits.iter().any(|(_, l)| y.lits.iter().any(|(_, m)| l == m));
+            if !shared {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::diag::Code;
+    use crate::spec::tests::{codes, sample_with};
+
+    #[test]
+    fn a_refusal_that_a_success_can_match_is_refused() {
+        let text = sample_with("status = 400, code = [\"E1001\"]", "code = [\"E1001\"]");
+        assert_eq!(codes(&text), [Code::OverlappingOutcomes]);
+        let text = sample_with("status = 400, code = [\"E1001\"]", "status = \"2xx\"");
+        assert_eq!(codes(&text), [Code::OverlappingOutcomes]);
+        let text = sample_with("status = 400, code = [\"E1001\"]", "status = 200, result = \"1\"");
+        assert!(codes(&text).is_empty());
+    }
+
+    #[test]
+    fn a_wildcard_is_refused() {
+        let text = sample_with("status = 400, code = [\"E1001\"]", "status = 400, code = \"*\"");
+        assert_eq!(codes(&text), [Code::Wildcard]);
+    }
+
+    #[test]
+    fn a_status_is_a_number_or_a_class() {
+        let text = sample_with("status = 400, code = [\"E1001\"]", "status = \"bad\"");
+        assert_eq!(codes(&text), [Code::BadValue]);
+    }
+
+    #[test]
+    fn acknowledgements_have_typed_empty_forms() {
+        let text = sample_with(
+            "acknowledgement = { \"data.qty\" = 0 }",
+            "acknowledgement = { \"data.qty\" = \"0\" }",
+        );
+        assert_eq!(codes(&text), [Code::UnknownValue]);
+    }
+}

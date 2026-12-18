@@ -1,0 +1,20 @@
+# A brace not closed.
+name = "ui"
+
+[market]
+country = "KR"
+venue = "KRX"
+currency = "KRW"
+intervals = ["1d"]
+
+[hosts]
+rest = "https://api.ui.test"
+
+[response]
+ok = { status = "2xx" }
+code = "code"
+
+[quote]
+method = "GET"
+path = "/quote"
+request = { symbol = "{symbol" }

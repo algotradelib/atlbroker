@@ -1,0 +1,15 @@
+# name is a string.
+name = 1
+
+[market]
+country = "KR"
+venue = "KRX"
+currency = "KRW"
+intervals = ["1d"]
+
+[hosts]
+rest = "https://api.ui.test"
+
+[response]
+ok = { status = "2xx" }
+code = "code"

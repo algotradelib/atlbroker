@@ -1,0 +1,6 @@
+error[bad-placeholder]: a `{` is not closed
+  --> tests/ui/bad-placeholder.toml:20:23
+   |
+20 | request = { symbol = "{symbol" }
+   |                       ^ opened here
+

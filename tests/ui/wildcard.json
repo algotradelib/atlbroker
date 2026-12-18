@@ -1,0 +1,1 @@
+{"severity":"error","code":"wildcard","message":"a wildcard also stands for a reply that lacks the field: list the values the document gives","file":"tests/ui/wildcard.toml","span":{"start":{"line":20,"column":47},"end":{"line":20,"column":50},"byte_start":316,"byte_end":319},"label":"a wildcard","notes":[]}

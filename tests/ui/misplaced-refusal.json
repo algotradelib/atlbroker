@@ -1,0 +1,1 @@
+{"severity":"error","code":"misplaced-refusal","message":"[order_history] lists orders and refuses none: a listed order's status is read through [values]","file":"tests/ui/misplaced-refusal.toml","span":{"start":{"line":20,"column":1},"end":{"line":20,"column":8},"byte_start":276,"byte_end":283},"label":"here","notes":[]}

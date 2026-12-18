@@ -1,0 +1,1 @@
+{"severity":"error","code":"no-next-page","message":"[paging.flag] says when another page follows, but sends nothing to ask for it: add `request` or `carry`","file":"tests/ui/no-next-page.toml","span":{"start":{"line":17,"column":9},"end":{"line":17,"column":13},"byte_start":227,"byte_end":231},"label":"this rule","notes":[]}

@@ -1,0 +1,6 @@
+error[toml-syntax]: unclosed table, expected `]`
+ --> tests/ui/toml-syntax.toml:3:8
+  |
+3 | [market
+  |        ^ here
+

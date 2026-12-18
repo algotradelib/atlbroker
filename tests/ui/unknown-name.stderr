@@ -1,0 +1,6 @@
+error[unknown-name]: [quote] goes to host `data`, which [hosts] does not have
+  --> tests/ui/unknown-name.toml:19:8
+   |
+19 | host = "data"
+   |        ^^^^^^ no such host
+

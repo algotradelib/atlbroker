@@ -1,0 +1,18 @@
+# Another page, and nothing to ask for it.
+name = "ui"
+
+[market]
+country = "KR"
+venue = "KRX"
+currency = "KRW"
+intervals = ["1d"]
+
+[hosts]
+rest = "https://api.ui.test"
+
+[response]
+ok = { status = "2xx" }
+code = "code"
+
+[paging.flag]
+more = { more = ["Y"] }

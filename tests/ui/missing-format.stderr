@@ -1,0 +1,6 @@
+error[missing-format]: `date` needs its format, such as "date YYYYMMDD"
+  --> tests/ui/missing-format.toml:20:25
+   |
+20 | response.rows = { day = "date" }
+   |                         ^^^^^^ no format
+

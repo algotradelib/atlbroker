@@ -1,0 +1,6 @@
+error[wildcard]: a wildcard also stands for a reply that lacks the field: list the values the document gives
+  --> tests/ui/wildcard.toml:20:47
+   |
+20 | refused = { declined = { status = 400, code = "*" } }
+   |                                               ^^^ a wildcard
+

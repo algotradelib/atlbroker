@@ -1,0 +1,1 @@
+{"severity":"error","code":"overlapping-outcomes","message":"refusal `declined` of [place] can match a reply that `ok` reads as a success: state a status or a field value that keeps them apart","file":"tests/ui/overlapping-outcomes.toml","span":{"start":{"line":44,"column":13},"end":{"line":44,"column":21},"byte_start":923,"byte_end":931},"label":"this refusal","notes":[]}

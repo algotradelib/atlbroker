@@ -1,0 +1,7 @@
+error[unknown-key]: [api.quote] has no key `reponse`
+  --> tests/ui/api-table.toml:24:1
+   |
+24 | reponse = { price = "price" }
+   | ^^^^^^^ unknown
+   = did you mean `response`?
+

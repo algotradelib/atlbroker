@@ -1,0 +1,1 @@
+{"severity":"error","code":"missing-key","message":"[buying_power] declares buying power without its call: give `method` and `path`, or leave the section out","file":"tests/ui/buying-power-without-call.toml","span":{"start":{"line":17,"column":2},"end":{"line":17,"column":14},"byte_start":212,"byte_end":224},"label":"this call","notes":[]}

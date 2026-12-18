@@ -1,0 +1,6 @@
+error[missing-binding]: [place] sends no `{quantity}`: the order would not carry its quantity
+  --> tests/ui/place-without-quantity.toml:39:2
+   |
+39 | [place]
+   |  ^^^^^ this call
+

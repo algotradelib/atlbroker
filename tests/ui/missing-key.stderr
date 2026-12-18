@@ -1,0 +1,6 @@
+error[missing-key]: a spec needs [response]
+ --> tests/ui/missing-key.toml:2:1
+  |
+2 | name = "ui"
+  | ^^^^ in this spec
+

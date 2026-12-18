@@ -1,0 +1,16 @@
+# A time is HH:MM.
+name = "ui"
+
+[market]
+country = "KR"
+venue = "KRX"
+currency = "KRW"
+open = "9:00"
+intervals = ["1d"]
+
+[hosts]
+rest = "https://api.ui.test"
+
+[response]
+ok = { status = "2xx" }
+code = "code"

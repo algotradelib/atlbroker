@@ -1,0 +1,6 @@
+error[two-tables]: [place] sends `{order_type}` in `type` and in `X-Type` through tables of different words: the orders it accepts would depend on which one is read
+  --> tests/ui/two-tables.toml:42:13
+   |
+42 | headers = { X-Type = "{order_type}" }
+   |             ^^^^^^ a second table
+

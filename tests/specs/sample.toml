@@ -1,0 +1,128 @@
+# A made-up broker for atlbroker's tests, using every part of the format.
+name = "sample"
+doc = "Sample Securities, invented for tests"
+
+[market]
+country = "US"
+venue = "unspecified"
+currency = "USD"
+open = "09:30"
+close = "16:00"
+utc_offset = "-05:00"
+intervals = ["1m", "1d"]
+
+[login]
+key = {}
+secret = { secret = true }
+account_number = { prompt = "Account number: " }
+
+[options]
+account = { type = "string", required = true }
+
+[hosts]
+rest = { real = "https://api.sample.test", demo = "https://paper.sample.test" }
+data = "https://data.sample.test"
+
+[headers]
+Authorization = "Bearer {token}"
+X-Account = "{option.account}"
+
+# result 0 is a success; a failure's body is {"error": {"code", "message"}}.
+[response]
+ok = { result = "0" }
+code = "error.code"
+message = "error.message"
+unauthorized = { status = 401 }
+rate_limited = { status = 429 }
+
+[orders]
+reference = "{branch}:{order_id}"
+
+# cont-yn Y and next-key go back on the next request; N or no header is the last page.
+[paging.cont]
+request = { "headers.cont-yn" = { next = "Y" } }
+more = { "headers.cont-yn" = ["Y"] }
+last = { "headers.cont-yn" = ["N"] }
+absent = "last"
+carry = { "headers.next-key" = "headers.next-key" }
+
+[token]
+method = "POST"
+path = "/oauth/token"
+body = "form"
+request = { grant_type = "client_credentials", appkey = "{login.key}", appsecret = "{login.secret}" }
+response = { access_token = "token", expires_in = "expires_in" }
+
+[quote]
+host = "data"
+method = "GET"
+path = "/v1/quote/{code}"
+request = { code = "{symbol}" }
+response.data = { last = "price", vol = "volume", at = "time RFC 3339" }
+
+[bars]
+host = "data"
+method = "GET"
+path = "/v1/bars"
+paging = "cont"
+request = { code = "{symbol}", unit = "{interval}", count = "{count}", until = "{before YYYYMMDDHHmmss?}", adj = "{adjusted}" }
+response.data.rows = { day = "date YYYYMMDD", hm = "time HHmm", o = "open", h = "high", l = "low", c = "close", v = "volume" }
+
+[holdings]
+method = "GET"
+path = "/v1/accounts/{account}/holdings"
+paging = "cont"
+request = { account = "{login.account_number}" }
+response.data.rows = { code = "symbol", qty = "quantity", sellable = "sellable", avg = "average_price" }
+
+[instrument]
+host = "data"
+method = "GET"
+path = "/v1/instruments/{symbol}"
+request = { symbol = "{symbol}" }
+response.data = { name = "name", lot = "lot", tick = "tick" }
+
+[buying_power]
+method = "GET"
+path = "/v1/accounts/{account}/cash"
+request = { account = "{login.account_number}", currency = "{currency}" }
+response.data = { cash = "cash" }
+
+[place]
+method = "POST"
+path = "/v1/orders"
+headers = { tr_id = { real = { buy = "TB01", sell = "TS01" }, demo = { buy = "VB01", sell = "VS01" } } }
+request = { account = "{login.account_number}", code = "{symbol}", side = "{side}", ord_type = "{order_type}", tif = "{time_in_force}", qty = "{quantity}", price = "{price?}" }
+response.data = { ord_no = "order_id", org_no = "branch" }
+
+[place.refused]
+declined = { status = 400, code = ["E1001"] }
+
+[cancel]
+method = "DELETE"
+path = "/v1/orders/{ord_no}"
+request = { ord_no = "{order_id}", org_no = "{branch}", code = "{symbol}" }
+
+[cancel.refused]
+too_late = { status = 200, result = "9", code = ["E2001"], acknowledgement = { "data.qty" = 0 } }
+
+[working_orders]
+method = "GET"
+path = "/v1/orders"
+paging = "cont"
+request = { account = "{login.account_number}", state = "open" }
+response.data.rows = { ord_no = "order_id", org_no = "branch", code = "symbol", side = "side", ord_type = "order_type", state = "status", qty = "quantity", price = "price", filled = "filled" }
+
+[order_history]
+method = "GET"
+path = "/v1/orders/history"
+paging = "cont"
+request = { account = "{login.account_number}", from = "{from YYYYMMDD}", to = "{to YYYYMMDD}" }
+response.data.rows = { ord_no = "order_id", org_no = "branch", code = "symbol", side = "side", ord_type = "order_type", state = "status", qty = "quantity", price = "price", filled = "filled", at = "ordered_at RFC 3339" }
+
+[values]
+side = { BUY = "buy", SELL = "sell" }
+ord_type = { LMT = "limit", MKT = "market" }
+state = { OPEN = "open", PART = "partially filled", DONE = "filled", CXL = "canceled", REJ = "rejected" }
+unit = { "1" = "1m", D = "1d" }
+adj = { Y = "adjusted", N = "unadjusted" }

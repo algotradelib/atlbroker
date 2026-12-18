@@ -1,0 +1,7 @@
+error[unknown-key]: [quote] has no key `reponse`
+  --> tests/ui/unknown-key.toml:20:1
+   |
+20 | reponse = { price = "price" }
+   | ^^^^^^^ unknown
+   = did you mean `response`?
+

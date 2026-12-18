@@ -1,0 +1,6 @@
+error[absent-value]: `{price}` may have no value: write `{price?}` to leave it out, or `{price or TEXT}`
+  --> tests/ui/absent-value.toml:42:108
+   |
+42 | request = { symbol = "{symbol}", side = "{side}", type = "{order_type}", quantity = "{quantity}", price = "{price}" }
+   |                                                                                                            ^^^^^^^ may be absent
+

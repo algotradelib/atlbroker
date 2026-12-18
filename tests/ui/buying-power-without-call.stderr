@@ -1,0 +1,6 @@
+error[missing-key]: [buying_power] declares buying power without its call: give `method` and `path`, or leave the section out
+  --> tests/ui/buying-power-without-call.toml:17:2
+   |
+17 | [buying_power]
+   |  ^^^^^^^^^^^^ this call
+

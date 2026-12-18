@@ -1,0 +1,6 @@
+error[bad-value]: `market.open` is "HH:MM", at most "24:00", not `9:00`
+ --> tests/ui/bad-value.toml:8:8
+  |
+8 | open = "9:00"
+  |        ^^^^^^ here
+

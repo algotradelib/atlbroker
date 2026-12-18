@@ -1,0 +1,6 @@
+error[missing-word]: [holdings] reads no `quantity` from its reply
+  --> tests/ui/missing-word.toml:29:2
+   |
+29 | [holdings]
+   |  ^^^^^^^^ this call
+

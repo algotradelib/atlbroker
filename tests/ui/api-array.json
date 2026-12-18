@@ -1,0 +1,1 @@
+{"severity":"error","code":"api-array","message":"a file holds one broker: write `[api]`, not `[[api]]`","file":"tests/ui/api-array.toml","span":{"start":{"line":4,"column":3},"end":{"line":4,"column":6},"byte_start":69,"byte_end":72},"label":"an array of tables","notes":[]}

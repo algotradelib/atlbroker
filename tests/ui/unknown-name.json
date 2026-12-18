@@ -1,0 +1,1 @@
+{"severity":"error","code":"unknown-name","message":"[quote] goes to host `data`, which [hosts] does not have","file":"tests/ui/unknown-name.toml","span":{"start":{"line":19,"column":8},"end":{"line":19,"column":14},"byte_start":238,"byte_end":244},"label":"no such host","notes":[]}

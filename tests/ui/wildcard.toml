@@ -1,0 +1,20 @@
+# A wildcard also matches a reply without the field.
+name = "ui"
+
+[market]
+country = "KR"
+venue = "KRX"
+currency = "KRW"
+intervals = ["1d"]
+
+[hosts]
+rest = "https://api.ui.test"
+
+[response]
+ok = { status = "2xx" }
+code = "code"
+
+[place]
+method = "POST"
+path = "/orders"
+refused = { declined = { status = 400, code = "*" } }

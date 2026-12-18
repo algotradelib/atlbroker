@@ -1,0 +1,118 @@
+# Calls
+
+## The operations
+
+A spec has one section for each operation of `adapter::BasicBroker`'s profile, named after it:
+
+| Section | What it does |
+| --- | --- |
+| `[quote]` | the last price of a symbol |
+| `[bars]` | the latest bars of a symbol |
+| `[holdings]` | the account's positions |
+| `[instrument]` | a symbol's reference data |
+| `[buying_power]` | the cash an order may use; the only optional section |
+| `[place]` | places an order and returns its reference |
+| `[cancel]` | cancels the whole remainder of an order this client placed |
+| `[working_orders]` | every open order of the account |
+| `[order_history]` | every order of the account between two dates |
+
+Leaving out `[buying_power]` states that the broker gives no buying power; a `[buying_power]` section without its call is refused.
+Place and cancel send an order; they alone have a side, and they alone list refusals ([Replies](replies.md#refusals)).
+
+## Keys
+
+| Key | Value |
+| --- | --- |
+| `doc` | the operation's name in the broker's document |
+| `host` | a name from `[hosts]`; `rest` by default |
+| `method` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`; required |
+| `path` | from `/`, with `{field}` for a request field sent in the path; required |
+| `headers` | headers for this call, beside `[headers]`, each a template |
+| `request` | the request's fields, each a template |
+| `body` | where `request` goes: `query`, `json` or `form`; `query` for GET and DELETE and `json` otherwise by default |
+| `response` | what the reply's fields mean ([Replies](replies.md)) |
+| `ok` | the replies that are a success, in place of `[response]`'s |
+| `refused` | place and cancel: the replies that prove a refusal |
+| `paging` | bars, holdings and the two listings: a rule of `[paging]` |
+| `incomplete` | the two listings: why the broker cannot list every order, so that a listing is always reported incomplete |
+
+Place and cancel are never `GET`: a client may send a `GET` again when its reply is lost, and an order must go out once.
+A path's `{field}` names a field of `request`; its value is sent in the path, as one segment, and not in the query or the body.
+
+## Environments and sides
+
+A path, a header or a request field may differ by environment and, for place and cancel, by side, as a table: by `real` and `demo`, by `buy` and `sell`, or by environment and then side.
+
+```toml
+headers = { tr_id = { real = { buy = "TB01", sell = "TS01" }, demo = { buy = "VB01", sell = "VS01" } } }
+```
+
+A field that has no value for an environment or a side is not sent there.
+Other calls have no side, so a value by side is refused there.
+
+## Templates
+
+A template is text with placeholders in braces: `"Bearer {token}"`, `"{symbol}"`.
+`{{` and `}}` stand for a brace.
+
+A placeholder is a value's name, a format for a date or a time, and what to send when the value is absent:
+
+| Form | Sends |
+| --- | --- |
+| `{price}` | the value; refused where it may be absent |
+| `{price?}` | the value, or leaves the field or header out |
+| `{price or 0}` | the value, or the text after `or` |
+| `{price or ''}` | the value, or the empty text |
+| `{before YYYYMMDDHHmmss?}` | a time, in its format, or nothing |
+
+A call has these values:
+
+| Value | Calls | Absent |
+| --- | --- | --- |
+| `{login.NAME}` | every call | when optional without a default |
+| `{option.NAME}` | every call | when not required, without a default |
+| `{token}` | every call but `[token]`, with a `[token]` | never |
+| `{symbol}` | quote, bars, instrument, place, cancel | never |
+| `{interval}`, `{count}`, `{adjusted}` | bars | never |
+| `{before FORMAT}` | bars: the newest bar asked for | when the latest bars are asked for |
+| `{currency}` | buying_power | never |
+| `{side}`, `{order_type}`, `{time_in_force}`, `{venue}` | place, cancel | never |
+| `{quantity}` | place | never |
+| `{price}` | place, cancel | for a market order |
+| `{order_id}`, `{branch}` | cancel: the parts of the order's reference | never |
+| `{from FORMAT}`, `{to FORMAT}` | order_history: the first and the last day | never |
+
+A placeholder a call does not have is refused, and so is one that may be absent and says nothing for it.
+A cancel sends no quantity: it cancels the whole remainder, and states it as the broker's document does.
+
+Place sends `{quantity}` in every environment and side, and `{price}` too unless its order types are market only.
+Cancel sends every part of the order's reference ([Replies](replies.md#order-references)).
+
+## Formats
+
+A date or a time is written as a pattern of `YYYY`, `MM`, `DD`, `HH`, `mm`, `ss` and `SSS` with the separators `-`, `:`, `.`, `/`, `T` and space, such as `YYYYMMDD` or `YYYY-MM-DD HH:mm:ss`; or as `RFC 3339`, `epoch s` or `epoch ms`.
+`{from}` and `{to}` are days: their pattern has `YYYY`, `MM` and `DD` and nothing finer.
+
+## Value tables
+
+`[values]` turns a broker's codes into plain words, a table per field, named after the field as the request or the reply writes it:
+
+```toml
+[values]
+side = { BUY = "buy", SELL = "sell" }
+ord_type = { "00" = "limit", "01" = "market" }
+```
+
+A request field or header whose template sends `{side}`, `{order_type}`, `{time_in_force}`, `{interval}`, `{adjusted}` or `{venue}` sends the code its table gives for the word; with no table it sends the word itself.
+A placement accepts only the order types, times in force and sides its tables map, so each of them goes through one table in a call, or through tables of the same words.
+
+| Value | Words |
+| --- | --- |
+| `{side}` | `buy`, `sell` |
+| `{order_type}` | `limit`, `market`, `conditional limit`, `best limit`, `primary limit`, `mid price`, `stop limit` |
+| `{time_in_force}` | `day`, `ioc`, `fok`, `gtc` |
+| `{interval}` | `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h`, `1d` |
+| `{adjusted}` | `adjusted`, `unadjusted` |
+| `{venue}` | `KRX`, `NXT`, `COMBINED`, `unspecified` |
+
+The profile places limit and market orders in the regular session; a table may hold more words for reading replies.
