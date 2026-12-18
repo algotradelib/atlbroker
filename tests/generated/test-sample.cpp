@@ -1853,7 +1853,7 @@ TEST_CASE("replies give sessions venues instrument fields totals and a row's own
     200,
     R"({"sum":{"p":"1000","m":"1100","l":"100"},"usd":{"p":null,"m":null,"l":null},"rows":[)"
     R"({"asset":"005930","free":"10","avg":"100","rt":"-12.5","ctry":"KR"},)"
-    R"({"asset":"AAPL","free":"1","avg":"200","rt":"3","ctry":"US","cur":"USD"}]})"
+    R"({"asset":"AAPL","free":"1","avg":"200","rt":"3","cur":"USD"}]})"
   );
   const auto held = client->holdings();
   REQUIRE(held);

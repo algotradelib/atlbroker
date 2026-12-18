@@ -390,6 +390,7 @@ struct Call {
   std::vector<Total> totals_;
   /** @brief Listings: the average as filled amount over filled, to this many decimals, where none is read; -1 for none. */
   int average_{-1};
+  bool last_totals_{false};
 };
 
 /** @brief A read made before an order is placed; the order is sent only where it succeeds and its reply holds. */
@@ -458,6 +459,8 @@ struct Spec {
   std::string lot_;
   std::string price_rule_;
   std::vector<std::pair<std::string, std::string>> bands_;
+  /** @brief A row's country by its currency, where it reads no country. */
+  std::map<std::string, std::string> countries_;
   /** @brief Login fields of a fixed number of digits. */
   std::map<std::string, std::size_t> digits_;
   std::chrono::minutes utc_offset_{0};
@@ -1550,7 +1553,13 @@ public:
       const auto& call = chosen(spec_->holdings_, {});
       const atl::Currency currency(spec_->currency_);
       atl::HoldingsSnapshot out;
+      int pages = 0;
+      // The first page's totals, or with `page = "last"` the last page's that states them.
       const auto totals = [&](const json::value* root) {
+        if (pages++ > 0 && !call.last_totals_) {
+          return;
+        }
+        std::vector<atl::HoldingsTotals> stated;
         for (const auto& total : call.totals_) {
           std::vector<atl::Decimal64> read;
           for (const auto* path : {&total.purchase_, &total.market_, &total.profit_loss_}) {
@@ -1564,10 +1573,13 @@ public:
             }
           }
           if (read.size() == 3) {
-            out.totals_.push_back({atl::Currency(total.currency_), read[0], read[1], read[2]});
+            stated.push_back({atl::Currency(total.currency_), read[0], read[1], read[2]});
           } else if (!read.empty()) {
             throw std::runtime_error("the " + total.currency_ + " totals are read in part");
           }
+        }
+        if (!stated.empty()) {
+          out.totals_ = std::move(stated);
         }
       };
       listing(
@@ -1858,10 +1870,19 @@ private:
     return atl::InstrumentId{spec_->country_, spec_->venue_, std::move(symbol)};
   }
 
-  /** A row's instrument, of the row's own country where it reads one, with no venue where that is another. */
+  /**
+   * A row's instrument, of the row's own country where it reads one, or its currency's in `countries`, with no
+   * venue where that is another.
+   */
   atl::InstrumentId row_instrument(const Call& call, const json::value& row) const {
     auto id = instrument_of(required_text(call, &row, "symbol"));
-    if (const auto country = text(call, &row, "country")) {
+    auto country = text(call, &row, "country");
+    if (const auto currency = text(call, &row, "currency"); !country && currency) {
+      if (const auto by = spec_->countries_.find(*currency); by != spec_->countries_.end()) {
+        country = by->second;
+      }
+    }
+    if (country) {
       if (*country != "KR" && *country != "US") {
         throw std::runtime_error("a row's country is " + *country + ", not KR or US");
       }
@@ -3106,7 +3127,7 @@ private:
    */
   template <class Take>
   std::optional<std::string> listing(
-    const Call& call, const Values& values, Take take, const std::function<void(const json::value*)>& first = nullptr
+    const Call& call, const Values& values, Take take, const std::function<void(const json::value*)>& each = nullptr
   ) {
     std::optional<std::chrono::system_clock::time_point> back = values.before_;
     const auto incomplete = [&](const std::string& why) {
@@ -3135,8 +3156,8 @@ private:
       sending.before_ = back;
       const auto http = read(call, sending, extra);
       const Reply reply(http);
-      if (page == 0 && first) {
-        first(reply.root());
+      if (each) {
+        each(reply.root());
       }
       const json::value* rows = nullptr;
       const auto found = find(reply.root(), call.rows_, rows);

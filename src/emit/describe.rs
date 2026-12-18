@@ -34,6 +34,9 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
     if let Some(lot) = &m.lot {
         o.line(&format!("s.lot_ = {};", lit(lot)));
     }
+    for (currency, country) in &m.countries {
+        o.line(&format!("s.countries_[{}] = {};", lit(currency), lit(country)));
+    }
     match &m.price_rule {
         Some(PriceRule::Krx) => o.line("s.price_rule_ = \"krx\";"),
         Some(PriceRule::UsEquity) => o.line("s.price_rule_ = \"us equity\";"),
@@ -238,7 +241,7 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
             "{at}.response_.push_back({{{}, {}, {}, engine::Format::{format}, {}, {}, {}, {}}});",
             lit(m.word),
             lit(&path.join(".")),
-            lit(&m.key),
+            lit(&spec.reply_table(c.op, &m.key)),
             lit(&pattern),
             m.unsigned,
             m.presence == Some(false),
@@ -326,6 +329,9 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     }
     if let Some(n) = c.average {
         o.line(&format!("{at}.average_ = {n};"));
+    }
+    if c.last_totals {
+        o.line(&format!("{at}.last_totals_ = true;"));
     }
     if c.whole_holding {
         o.line(&format!("{at}.whole_holding_ = true;"));

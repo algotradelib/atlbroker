@@ -54,7 +54,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `max_count` | bars: the most a query asks for without paging through; more is refused before sending |
 | `max_days` | order history: the most dates one request covers; a longer range is refused before sending, and with one date a time alone is dated by it |
 | `constant` | instrument and the two listings: a word's value where the reply reads none, as `{ session = "regular" }` or `{ security_type = "crypto" }` |
-| `totals` | holdings: by currency, the paths from the first page's root of `purchase_value`, `market_value` and `profit_loss`, as `{ KRW = { purchase_value = "output2.0.pchs_amt_smtl_amt", ... } }`; a currency whose fields are all absent or null has no total, and one with some of them fails the read |
+| `totals` | holdings: by currency, the paths from the first page's root of `purchase_value`, `market_value` and `profit_loss`, as `{ KRW = { purchase_value = "output2.0.pchs_amt_smtl_amt", ... } }`, with `page = "last"` from the last page that states them; a currency whose fields are all absent or null has no total, and one with some of them fails the read |
 | `average` | the two listings: where no `average_price` is read, the average is `filled_amount` over `filled` to this many decimals, as `8`; the filled amount then counts only where something is filled and it is not below zero |
 | `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished; resting sells are deducted where the call reads `sellable` |
 | `decimals` | place: the most decimals of `quantity` and `price`, as `{ quantity = 8 }` |
@@ -231,4 +231,5 @@ A pair read from a reply may end in a session after a comma, `"07" = { read = "l
 | `listing` | `scheduled`, `active`, `delisted` |
 | `venue` | as `{venue}` |
 
+A table named `CALL.FIELD`, as `"instrument.status"`, is that call's alone, where another call reads a field of the same name through another table.
 A `segment` table gives any text, and a code it lacks is read as written, as `KONEX`.

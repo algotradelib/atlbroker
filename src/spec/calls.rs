@@ -147,6 +147,8 @@ pub struct Call {
     pub totals: Vec<(String, Vec<(String, String)>)>,
     /// Listings: the average as filled amount over filled, to this many decimals, where none is read.
     pub average: Option<i64>,
+    /// Holdings: `totals.page = "last"` reads the totals of the last page that states them.
+    pub last_totals: bool,
 }
 
 /// Place: `decimals`, `on_tick`, `total` and `refuse`.
@@ -335,6 +337,7 @@ impl Reader<'_> {
             constants: vec![],
             totals: vec![],
             average: None,
+            last_totals: false,
         };
         for case in &cases {
             let mut merged: Vec<Entry> = rest
@@ -495,6 +498,19 @@ impl Reader<'_> {
                 "totals" => {
                     for c in self.any_table(&e.value, &what).unwrap_or_default() {
                         let at = format!("{what}.{}", c.key);
+                        if c.key == "page" {
+                            match self.str_of(&c.value, &at) {
+                                Some("last") => call.last_totals = true,
+                                Some("first") => {}
+                                _ => self.error(
+                                    Code::BadValue,
+                                    format!("{at} is \"first\" or \"last\""),
+                                    c.value.span,
+                                    "here",
+                                ),
+                            }
+                            continue;
+                        }
                         let names = ["purchase_value", "market_value", "profit_loss"];
                         let paths: Vec<(String, String)> = self
                             .table(&c.value, &at, &names)

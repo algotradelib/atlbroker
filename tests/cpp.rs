@@ -339,7 +339,7 @@ fn generated_headers() {
     words = edit(
         &words,
         "country = \"US\"\nvenue = \"unspecified\"\ncurrency = \"USD\"\n",
-        "country = \"KR\"\nvenue = \"COMBINED\"\ncurrency = \"KRW\"\nprice_rule = \"krx\"\n",
+        "country = \"KR\"\nvenue = \"COMBINED\"\ncurrency = \"KRW\"\nprice_rule = \"krx\"\ncountries = { USD = \"US\" }\n",
     );
     words = edit(
         &words,

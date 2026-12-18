@@ -336,11 +336,12 @@ fn words(spec: &Spec, call: &Call, seen: &mut Vec<(String, &'static str)>, err: 
         }
     }
     for m in &call.response {
+        let table = spec.reply_table(call.op, &m.key);
         if let Some(kind) = reply_kind(m.word) {
-            table_words(spec, &m.key, kind, seen, err);
+            table_words(spec, &table, kind, seen, err);
         } else if m.word == "segment" {
             // A segment's table gives any text.
-            seen.push((m.key.clone(), "segment"));
+            seen.push((table, "segment"));
         }
     }
     let known = super::tables::words(call.op);

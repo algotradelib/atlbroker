@@ -28,6 +28,7 @@ Where the account trades, in the names pyatl's `Market` takes.
 | `intervals` | the bars the broker gives, from `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h` and `1d`; required, with `1d` |
 | `symbol` | the symbols it takes: `prefix`, `suffix`, and between them `length = [least, most]` of `characters`, as `{ prefix = "KRW-", characters = "A-Z0-9", length = [1, 15] }` |
 | `lot` | the lot an instrument has where its reply states none, as `"1"` |
+| `countries` | a listed row's country by its currency, where the row reads a currency and no country: `{ KRW = "KR", USD = "US" }` |
 | `price_rule` | the price grid an instrument has where its reply states no tick: `"krx"` (the KRX stock table), `"us equity"` (Rule 612), or bands of a lowest price and its tick, `[["0", "1"], ["2000", "5"]]` |
 
 `1d` is required because a run proves the market day by its daily bar.

@@ -97,7 +97,7 @@ A quote that reads `currency` is in the one it states; a series of bars is in it
 
 The two listings also read every part of the order's reference, and so does `[place]`, but for `symbol` where it sends `{symbol}`.
 
-A row's `country`, `KR` or `US`, gives its instrument that country, with no venue where it is not `[market]`'s; any other fails the read.
+A row's `country`, `KR` or `US`, or without it its `currency`'s in `[market]`'s `countries`, gives its instrument that country, with no venue where it is not `[market]`'s; any other fails the read.
 A row's `currency` prices its amounts; without it they are in `[market]`'s.
 A holding's purchase value is `purchase_value`, or where the reply states none and reads `average_price`, the average times the quantity.
 A quote's top of book is read where it reads `bid` or `ask`.

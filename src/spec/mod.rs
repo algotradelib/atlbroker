@@ -116,6 +116,16 @@ impl Spec {
     pub fn call(&self, op: Op) -> Option<&Call> {
         self.calls.iter().find(|c| c.op == Some(op))
     }
+
+    /// The table a reply field reads through: `CALL.FIELD` where the spec has one, else the field's.
+    pub fn reply_table(&self, op: Option<Op>, field: &str) -> String {
+        let own = format!("{}.{field}", op.map_or("token", Op::name));
+        if self.values.iter().any(|t| t.field == own) {
+            own
+        } else {
+            field.to_string()
+        }
+    }
 }
 
 /// Reads a whole file: a standalone spec, or the `[api]` table of cmdatl's `broker.toml`.

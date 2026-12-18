@@ -21,6 +21,8 @@ pub struct Market {
     /// A lot and a price rule an instrument reply does not state.
     pub lot: Option<String>,
     pub price_rule: Option<PriceRule>,
+    /// `countries = { KRW = "KR" }`: a row's country by its currency, where it reads no country.
+    pub countries: Vec<(String, String)>,
 }
 
 /// A symbol: its prefix and suffix, and between them `low` to `high` of `characters` (ranges spelled out).
@@ -137,6 +139,7 @@ impl Reader<'_> {
             "symbol",
             "lot",
             "price_rule",
+            "countries",
         ];
         let Some(entries) = self.table(&entry.value, "market", KEYS) else {
             return m;
@@ -163,6 +166,24 @@ impl Reader<'_> {
             }
             if e.key == "price_rule" {
                 m.price_rule = self.price_rule(&e.value);
+                continue;
+            }
+            if e.key == "countries" {
+                for c in self.any_table(&e.value, &what).unwrap_or_default() {
+                    let at = format!("{what}.{}", c.key);
+                    match self.str_of(&c.value, &at) {
+                        Some(country) if COUNTRIES.contains(&country) => {
+                            m.countries.push((c.key.clone(), country.to_string()))
+                        }
+                        Some(country) => self.error(
+                            Code::UnknownValue,
+                            format!("{at} is one of {}, not `{country}`", COUNTRIES.join(", ")),
+                            c.value.span,
+                            "here",
+                        ),
+                        None => {}
+                    }
+                }
                 continue;
             }
             let Some(text) = self.str_of(&e.value, &what) else {
