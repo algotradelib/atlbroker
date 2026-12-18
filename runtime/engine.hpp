@@ -1,0 +1,1811 @@
+// The engine: the same text in every generated header, inside the broker's namespace; private, not an API.
+
+namespace atl = algotradelib;
+
+namespace engine {
+
+namespace json = boost::json;
+namespace http = boost::beast::http;
+
+/** @brief The clock replies are stamped with. */
+using Clock = std::function<std::chrono::system_clock::time_point()>;
+
+/** @brief A request as a transport sends it. */
+struct Request {
+  /** @brief The scheme and host, such as `https://api.example.com`. */
+  std::string origin_;
+  http::verb method_{http::verb::get};
+  std::string target_;
+  std::string body_;
+  std::vector<std::pair<std::string, std::string>> headers_;
+};
+
+/** @brief Sends a request once and returns its reply; throws when none arrives. It never sends a request again. */
+using Transport = std::function<atl::network::HttpResponse(const Request&)>;
+
+/** @brief A value a template sends. */
+enum class Name {
+  SYMBOL,
+  SIDE,
+  QUANTITY,
+  PRICE,
+  ORDER_TYPE,
+  TIME_IN_FORCE,
+  VENUE,
+  INTERVAL,
+  COUNT,
+  BEFORE,
+  ADJUSTED,
+  CURRENCY,
+  FROM,
+  TO,
+  ORDER_ID,
+  BRANCH,
+  TOKEN,
+  LOGIN,
+  OPTION,
+};
+
+/** @brief What a placeholder sends when its value is absent. */
+enum class Absent {
+  REQUIRED,
+  OMIT,
+  OR,
+};
+
+/** @brief How a date or a time is written. */
+enum class Format {
+  NONE,
+  PATTERN,
+  RFC3339,
+  EPOCH_S,
+  EPOCH_MS,
+};
+
+/** @brief Literal text, or a placeholder. */
+struct Piece {
+  bool value_{false};
+  std::string text_;
+  Name name_{Name::SYMBOL};
+  std::string arg_;
+  Absent absent_{Absent::REQUIRED};
+  std::string otherwise_;
+  Format format_{Format::NONE};
+  std::string pattern_;
+};
+
+using Template = std::vector<Piece>;
+
+inline Piece text(std::string literal) {
+  Piece piece;
+  piece.text_ = std::move(literal);
+  return piece;
+}
+
+/** @brief A placeholder; `arg` names a login field or an option. */
+inline Piece value(
+  Name name, Absent absent = Absent::REQUIRED, std::string otherwise = {}, std::string arg = {},
+  Format format = Format::NONE, std::string pattern = {}
+) {
+  Piece piece;
+  piece.value_ = true;
+  piece.name_ = name;
+  piece.absent_ = absent;
+  piece.otherwise_ = std::move(otherwise);
+  piece.arg_ = std::move(arg);
+  piece.format_ = format;
+  piece.pattern_ = std::move(pattern);
+  return piece;
+}
+
+/** @brief A value for an environment and a side; empty means every one. */
+template <class T>
+struct Case {
+  std::string env_;
+  std::string side_;
+  T value_;
+};
+
+template <class T>
+using Varied = std::vector<Case<T>>;
+
+/** @brief The value for an environment and a side, or null. */
+template <class T>
+const T* pick(const Varied<T>& cases, std::string_view env, std::string_view side) {
+  for (const auto& one : cases) {
+    if ((one.env_.empty() || one.env_ == env) && (one.side_.empty() || one.side_ == side)) {
+      return &one.value_;
+    }
+  }
+  return nullptr;
+}
+
+/** @brief A header or a request field. */
+struct Field {
+  std::string name_;
+  Varied<Template> value_;
+};
+
+/** @brief A path's literal text, or a request field sent in it. */
+struct Segment {
+  bool field_{false};
+  std::string text_;
+};
+
+using Path = std::vector<Segment>;
+
+/** @brief Where a request's fields go. */
+enum class Body {
+  QUERY,
+  JSON,
+  FORM,
+};
+
+/** @brief A value a condition admits: a status range or a field's text, for one environment or all. */
+struct Lit {
+  std::string env_;
+  int low_{0};
+  int high_{0};
+  std::string text_;
+};
+
+inline Lit status(std::string env, int low, int high) {
+  return Lit{std::move(env), low, high, {}};
+}
+
+inline Lit equals(std::string env, std::string text) {
+  return Lit{std::move(env), 0, 0, std::move(text)};
+}
+
+/** @brief The status, or a field and the values it may have. */
+struct Cond {
+  bool status_{false};
+  std::string path_;
+  std::vector<Lit> lits_;
+};
+
+/** @brief Conditions that must all hold. */
+using Pred = std::vector<Cond>;
+
+/** @brief An acknowledgement field; empty when absent or `""`, and with `zero_` a zero. */
+struct Ack {
+  std::string path_;
+  bool zero_{false};
+};
+
+/** @brief A reply that proves an order was declined. */
+struct Refusal {
+  std::string name_;
+  Pred pred_;
+  std::vector<Ack> acknowledgement_;
+};
+
+/** @brief A reply field read as a word. */
+struct Word {
+  std::string word_;
+  std::string path_;
+  std::string table_;
+  Format format_{Format::NONE};
+  std::string pattern_;
+};
+
+/** @brief A reply field or header and its values. */
+struct Flag {
+  std::string path_;
+  std::vector<std::string> values_;
+};
+
+/** @brief A field sent on each page: `first_` on the first, `next_` on the others. */
+struct PageField {
+  std::string field_;
+  std::optional<std::string> first_;
+  std::string next_;
+};
+
+/** @brief A request field sent back from a reply field. */
+struct Carry {
+  std::string field_;
+  std::string from_;
+};
+
+/** @brief How a listing asks for its next page and knows its last. */
+struct Paging {
+  std::vector<PageField> request_;
+  std::optional<Flag> more_;
+  std::optional<Flag> last_;
+  bool absent_last_{false};
+  std::vector<Carry> carry_;
+  std::size_t full_page_{0};
+  int max_pages_{100};
+};
+
+struct Call {
+  std::string name_;
+  std::string host_{"rest"};
+  http::verb method_{http::verb::get};
+  Varied<Path> path_;
+  std::vector<Field> headers_;
+  std::vector<Field> request_;
+  Body body_{Body::QUERY};
+  std::vector<Word> response_;
+  std::string rows_;
+  std::optional<Paging> paging_;
+  std::optional<Pred> ok_;
+  std::vector<Refusal> refused_;
+  std::string incomplete_;
+};
+
+/** @brief A host's URL, for an environment or all. */
+struct Host {
+  std::string name_;
+  Varied<std::string> urls_;
+};
+
+/** @brief A broker's codes for one field, and their words. */
+struct Table {
+  std::string field_;
+  std::vector<std::pair<std::string, std::string>> codes_;
+};
+
+struct Spec {
+  std::string name_;
+  atl::Country country_{atl::Country::US};
+  atl::Venue venue_{atl::Venue::UNSPECIFIED};
+  std::string currency_;
+  std::chrono::minutes utc_offset_{0};
+  std::vector<atl::BarInterval> intervals_;
+  std::vector<std::string> environments_;
+  std::vector<Host> hosts_;
+  std::vector<Field> headers_;
+  Pred ok_;
+  std::string code_;
+  std::string message_;
+  std::vector<Pred> unauthorized_;
+  std::vector<Pred> rate_limited_;
+  std::vector<std::string> parts_;
+  std::vector<std::string> separators_;
+  std::vector<Table> tables_;
+  std::optional<Call> token_;
+  Call quote_;
+  Call bars_;
+  Call holdings_;
+  Call instrument_;
+  std::optional<Call> buying_power_;
+  Call place_;
+  Call cancel_;
+  Call working_orders_;
+  Call order_history_;
+};
+
+/** @brief The login's values and the options', each as text; none when not given. */
+struct Settings {
+  std::map<std::string, std::optional<std::string>> login_;
+  std::map<std::string, std::optional<std::string>> options_;
+};
+
+inline std::optional<std::string> setting(const std::string& value) {
+  return value;
+}
+
+inline std::optional<std::string> setting(long long value) {
+  return std::to_string(value);
+}
+
+inline std::optional<std::string> setting(double value) {
+  char buffer[40];
+  std::snprintf(buffer, sizeof buffer, "%.15g", value);
+  return std::string(buffer);
+}
+
+inline std::optional<std::string> setting(bool value) {
+  return std::string(value ? "true" : "false");
+}
+
+template <class T>
+std::optional<std::string> setting(const std::optional<T>& value) {
+  return value ? setting(*value) : std::nullopt;
+}
+
+/** @brief An error carried out whole. */
+struct Failure {
+  atl::BrokerError error_;
+};
+
+/** @brief Throws a refusal made before anything was sent. */
+[[noreturn]] inline void refuse(std::string code, std::string message) {
+  throw Failure{atl::adapter::local_refusal(std::move(code), std::move(message))};
+}
+
+/** @brief An unknown outcome, or an unreadable reply. */
+inline atl::BrokerError unknown(std::string message, int status = 0) {
+  atl::BrokerError error;
+  error.category_ = atl::ErrorCategory::PROTOCOL;
+  error.reached_broker_ = true;
+  error.http_status_ = status;
+  error.message_ = std::move(message);
+  return error;
+}
+
+inline long long days_from_civil(long long year, unsigned month, unsigned day) {
+  year -= month <= 2 ? 1 : 0;
+  const long long era = (year >= 0 ? year : year - 399) / 400;
+  const auto year_of_era = static_cast<unsigned>(year - era * 400);
+  const unsigned day_of_year = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1;
+  const unsigned day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+  return era * 146097 + static_cast<long long>(day_of_era) - 719468;
+}
+
+/** @brief A date or a time read from text; a part not in its format is absent. */
+struct Stamp {
+  std::optional<atl::Date> date_;
+  std::optional<long long> millis_; // from local midnight
+  std::optional<std::chrono::system_clock::time_point> instant_;
+};
+
+/** @brief Writes an instant in a format, at a UTC offset. */
+inline std::string format_time(
+  std::chrono::system_clock::time_point at, Format format, const std::string& pattern, std::chrono::minutes offset
+) {
+  const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(at.time_since_epoch()).count();
+  if (format == Format::EPOCH_MS) {
+    return std::to_string(millis);
+  }
+  const long long seconds = (millis >= 0 ? millis : millis - 999) / 1000;
+  if (format == Format::EPOCH_S) {
+    return std::to_string(seconds);
+  }
+  const bool utc = format == Format::RFC3339;
+  const long long local = utc ? millis : millis + offset.count() * 60000LL;
+  const long long days = (local >= 0 ? local : local - 86399999) / 86400000;
+  const long long in_day = local - days * 86400000;
+  const auto date = atl::date_from_epoch_days(days);
+  const std::string shape = utc ? "YYYY-MM-DDTHH:mm:ss" : pattern;
+  std::string out;
+  for (std::size_t at_char = 0; at_char < shape.size();) {
+    const auto put = [&](std::size_t width, long long number) {
+      const auto digits = std::to_string(number);
+      out += std::string(digits.size() < width ? width - digits.size() : 0, '0') + digits;
+    };
+    if (shape.compare(at_char, 4, "YYYY") == 0) {
+      put(4, date.year_);
+      at_char += 4;
+    } else if (shape.compare(at_char, 3, "SSS") == 0) {
+      put(3, in_day % 1000);
+      at_char += 3;
+    } else if (shape.compare(at_char, 2, "MM") == 0) {
+      put(2, date.month_);
+      at_char += 2;
+    } else if (shape.compare(at_char, 2, "DD") == 0) {
+      put(2, date.day_);
+      at_char += 2;
+    } else if (shape.compare(at_char, 2, "HH") == 0) {
+      put(2, in_day / 3600000);
+      at_char += 2;
+    } else if (shape.compare(at_char, 2, "mm") == 0) {
+      put(2, in_day / 60000 % 60);
+      at_char += 2;
+    } else if (shape.compare(at_char, 2, "ss") == 0) {
+      put(2, in_day / 1000 % 60);
+      at_char += 2;
+    } else {
+      out += shape[at_char++];
+    }
+  }
+  return utc ? out + "Z" : out;
+}
+
+inline std::string format_date(const atl::Date& date, const std::string& pattern) {
+  const auto days = days_from_civil(date.year_, date.month_, date.day_);
+  return format_time(
+    std::chrono::system_clock::time_point{} + std::chrono::hours(24 * days), Format::PATTERN, pattern,
+    std::chrono::minutes(0)
+  );
+}
+
+inline long long digits(std::string_view text, std::size_t from, std::size_t count) {
+  if (from + count > text.size()) {
+    return -1;
+  }
+  long long out = 0;
+  for (std::size_t index = from; index < from + count; ++index) {
+    if (text[index] < '0' || text[index] > '9') {
+      return -1;
+    }
+    out = out * 10 + (text[index] - '0');
+  }
+  return out;
+}
+
+/** @brief Reads a date or a time in a format. @throws std::runtime_error when the text is not in it. */
+inline Stamp parse_time(std::string_view text, Format format, const std::string& pattern) {
+  const auto bad = [&] {
+    return std::runtime_error("`" + std::string(text) + "` is not a time in its format");
+  };
+  Stamp out;
+  if (format == Format::EPOCH_S || format == Format::EPOCH_MS) {
+    const auto number = digits(text, 0, text.size());
+    if (text.empty() || number < 0) {
+      throw bad();
+    }
+    out.instant_ = std::chrono::system_clock::time_point{} +
+      std::chrono::milliseconds(format == Format::EPOCH_S ? number * 1000 : number);
+    return out;
+  }
+  long long year = -1, month = -1, day = -1, hour = -1, minute = -1, second = 0, milli = 0;
+  std::size_t at = 0;
+  if (format == Format::RFC3339) {
+    year = digits(text, 0, 4);
+    month = digits(text, 5, 2);
+    day = digits(text, 8, 2);
+    hour = digits(text, 11, 2);
+    minute = digits(text, 14, 2);
+    second = digits(text, 17, 2);
+    if (
+      text.size() < 20 || text[4] != '-' || text[7] != '-' || (text[10] != 'T' && text[10] != 't' && text[10] != ' ') ||
+      text[13] != ':' || text[16] != ':'
+    ) {
+      throw bad();
+    }
+    at = 19;
+    if (text[at] == '.') {
+      std::size_t end = at + 1;
+      while (end < text.size() && text[end] >= '0' && text[end] <= '9') {
+        ++end;
+      }
+      milli = digits((std::string(text.substr(at + 1, end - at - 1)) + "000").substr(0, 3), 0, 3);
+      at = end;
+    }
+    long long offset = 0;
+    const auto zone = text.substr(at);
+    if (zone == "Z" || zone == "z") {
+      offset = 0;
+    } else if (
+      zone.size() == 6 && (zone[0] == '+' || zone[0] == '-') && zone[3] == ':' && digits(zone, 1, 2) >= 0 &&
+      digits(zone, 4, 2) >= 0
+    ) {
+      offset = (zone[0] == '-' ? -1 : 1) * (digits(zone, 1, 2) * 60 + digits(zone, 4, 2));
+    } else {
+      throw bad();
+    }
+    if (
+      year < 0 || month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 ||
+      minute > 59 || second < 0 || second > 60 || milli < 0
+    ) {
+      throw bad();
+    }
+    const auto days = days_from_civil(year, static_cast<unsigned>(month), static_cast<unsigned>(day));
+    out.instant_ = std::chrono::system_clock::time_point{} +
+      std::chrono::milliseconds((days * 86400 + hour * 3600 + minute * 60 + second - offset * 60) * 1000 + milli);
+    return out;
+  }
+  for (std::size_t index = 0; index < pattern.size();) {
+    const auto take = [&](long long& into, std::size_t width) {
+      into = digits(text, at, width);
+      if (into < 0) {
+        throw bad();
+      }
+      at += width;
+      index += width;
+    };
+    if (pattern.compare(index, 4, "YYYY") == 0) {
+      take(year, 4);
+    } else if (pattern.compare(index, 3, "SSS") == 0) {
+      take(milli, 3);
+    } else if (pattern.compare(index, 2, "MM") == 0) {
+      take(month, 2);
+    } else if (pattern.compare(index, 2, "DD") == 0) {
+      take(day, 2);
+    } else if (pattern.compare(index, 2, "HH") == 0) {
+      take(hour, 2);
+    } else if (pattern.compare(index, 2, "mm") == 0) {
+      take(minute, 2);
+    } else if (pattern.compare(index, 2, "ss") == 0) {
+      take(second, 2);
+    } else {
+      if (at >= text.size() || text[at] != pattern[index]) {
+        throw bad();
+      }
+      ++at;
+      ++index;
+    }
+  }
+  if (at != text.size()) {
+    throw bad();
+  }
+  if (year >= 0) {
+    const atl::Date date{static_cast<int>(year), static_cast<unsigned>(month), static_cast<unsigned>(day)};
+    if (!atl::is_valid_date(date)) {
+      throw bad();
+    }
+    out.date_ = date;
+  }
+  if (hour >= 0) {
+    if (hour > 23 || minute > 59 || second > 60) {
+      throw bad();
+    }
+    out.millis_ = ((hour * 60 + std::max(minute, 0LL)) * 60 + second) * 1000 + milli;
+  }
+  return out;
+}
+
+inline std::chrono::system_clock::time_point instant(
+  const atl::Date& date, long long millis, std::chrono::minutes offset
+) {
+  const auto days = days_from_civil(date.year_, date.month_, date.day_);
+  return std::chrono::system_clock::time_point{} + std::chrono::milliseconds(days * 86400000 + millis) - offset;
+}
+
+inline atl::Date local_date(std::chrono::system_clock::time_point at, std::chrono::minutes offset) {
+  const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(at.time_since_epoch() + offset).count();
+  return atl::date_from_epoch_days((millis >= 0 ? millis : millis - 86399999) / 86400000);
+}
+
+/** @brief Whether a path from a reply's root reaches a value, lacks it, or leaves the body on the way. */
+enum class Found {
+  ABSENT,
+  VALUE,
+  LEFT,
+};
+
+/** @brief A field at a dotted path: through objects only. */
+inline Found find(const json::value* root, std::string_view path, const json::value*& out) {
+  out = nullptr;
+  if (root == nullptr) {
+    return Found::LEFT;
+  }
+  const json::value* at = root;
+  while (!path.empty()) {
+    const auto dot = path.find('.');
+    if (!at->is_object()) {
+      return Found::LEFT;
+    }
+    at = at->as_object().if_contains(path.substr(0, dot));
+    if (at == nullptr) {
+      return Found::ABSENT;
+    }
+    path = dot == std::string_view::npos ? std::string_view{} : path.substr(dot + 1);
+  }
+  out = at;
+  return Found::VALUE;
+}
+
+/** @brief A value's text as written: a string, an integer or a boolean. */
+inline std::optional<std::string> text_of(const json::value& value) {
+  if (value.is_string()) {
+    return std::string(value.as_string());
+  }
+  if (value.is_int64()) {
+    return std::to_string(value.as_int64());
+  }
+  if (value.is_uint64()) {
+    return std::to_string(value.as_uint64());
+  }
+  if (value.is_bool()) {
+    return std::string(value.as_bool() ? "true" : "false");
+  }
+  return std::nullopt;
+}
+
+/** @brief A number: a JSON number, or a string with spaces and leading zeros. @throws std::runtime_error. */
+inline std::optional<atl::Decimal64> number_of(const json::value& value) {
+  if (value.is_null()) {
+    return std::nullopt;
+  }
+  std::string written;
+  if (value.is_double()) {
+    char buffer[40];
+    std::snprintf(buffer, sizeof buffer, "%.15g", value.as_double());
+    written = buffer;
+  } else if (value.is_string() || value.is_int64() || value.is_uint64()) {
+    written = *text_of(value);
+  } else {
+    throw std::runtime_error("not a number");
+  }
+  const auto first = written.find_first_not_of(' ');
+  if (first == std::string::npos) {
+    return std::nullopt;
+  }
+  written = written.substr(first, written.find_last_not_of(' ') - first + 1);
+  std::string sign;
+  if (written.front() == '-' || written.front() == '+') {
+    sign = written.front() == '-' ? "-" : "";
+    written.erase(0, 1);
+  }
+  while (written.size() > 1 && written[0] == '0' && written[1] != '.') {
+    written.erase(0, 1);
+  }
+  try {
+    return atl::Decimal64::parse(sign + written);
+  } catch (const std::exception&) {
+    throw std::runtime_error("`" + sign + written + "` is not a number");
+  }
+}
+
+/** @brief Percent-encodes all but the unreserved characters. */
+inline std::string encode(std::string_view value) {
+  static constexpr char hex[] = "0123456789ABCDEF";
+  std::string out;
+  for (const unsigned char ch : value) {
+    if (
+      (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' ||
+      ch == '_' || ch == '~'
+    ) {
+      out.push_back(static_cast<char>(ch));
+    } else {
+      out.push_back('%');
+      out.push_back(hex[ch >> 4]);
+      out.push_back(hex[ch & 0x0F]);
+    }
+  }
+  return out;
+}
+
+inline std::optional<std::string> header(const atl::network::HttpResponse& reply, std::string_view name) {
+  const auto found = reply.base().find(boost::beast::string_view(name.data(), name.size()));
+  if (found == reply.base().end()) {
+    return std::nullopt;
+  }
+  return std::string(found->value());
+}
+
+/** @brief A reply: its status, headers and body, read once. */
+struct Reply {
+  const atl::network::HttpResponse& http_;
+  std::optional<json::value> body_;
+
+  explicit Reply(const atl::network::HttpResponse& http) : http_(http) {
+    boost::system::error_code failed;
+    auto parsed = json::parse(http.body(), failed);
+    if (!failed) {
+      body_ = std::move(parsed);
+    }
+  }
+
+  int status() const {
+    return static_cast<int>(http_.result_int());
+  }
+
+  const json::value* root() const {
+    return body_ ? &*body_ : nullptr;
+  }
+
+  /** @brief A field's text, or a header's (`headers.NAME`) where `headers` reads them. */
+  std::optional<std::string> text(std::string_view path, bool headers = false) const {
+    if (headers && path.substr(0, 8) == "headers.") {
+      return header(http_, path.substr(8));
+    }
+    const json::value* value = nullptr;
+    if (find(root(), path, value) != Found::VALUE) {
+      return std::nullopt;
+    }
+    return text_of(*value);
+  }
+};
+
+/** @brief HTTPS, or HTTP to the local machine, through the library's client; one connection per host. */
+class Network {
+public:
+  Network() : tls_(boost::asio::ssl::context::tls_client) {
+    tls_.set_default_verify_paths();
+    tls_.set_verify_mode(boost::asio::ssl::verify_peer);
+  }
+
+  atl::network::HttpResponse send(const Request& request) {
+    const bool secure = request.origin_.rfind("https://", 0) == 0;
+    const auto authority = request.origin_.substr(secure ? 8 : 7);
+    const auto colon = authority.rfind(':');
+    const auto host = colon == std::string::npos ? authority : authority.substr(0, colon);
+    const auto port = colon == std::string::npos ? std::string(secure ? "443" : "80") : authority.substr(colon + 1);
+    std::map<std::string, std::string> headers(request.headers_.begin(), request.headers_.end());
+    if (!secure) {
+      return plain(host, port, request, headers);
+    }
+    auto& client = clients_[request.origin_];
+    if (!client) {
+      client = std::make_unique<atl::network::HttpClient>(ioc_, tls_, host, port);
+    }
+    return client->request(request.method_, request.target_, request.body_, headers);
+  }
+
+private:
+  atl::network::HttpResponse plain(
+    const std::string& host, const std::string& port, const Request& request,
+    const std::map<std::string, std::string>& headers
+  ) {
+    boost::asio::ip::tcp::resolver resolver(ioc_);
+    boost::beast::tcp_stream stream(ioc_);
+    stream.connect(resolver.resolve(host, port));
+    http::request<http::string_body> out{request.method_, request.target_, 11};
+    out.set(http::field::host, host + ":" + port);
+    for (const auto& [name, value] : headers) {
+      out.set(name, value);
+    }
+    out.body() = request.body_;
+    if (!request.body_.empty()) {
+      out.prepare_payload();
+    }
+    http::write(stream, out);
+    boost::beast::flat_buffer buffer;
+    atl::network::HttpResponse in;
+    http::read(stream, buffer, in);
+    boost::system::error_code ignored;
+    stream.socket().shutdown(boost::asio::ip::tcp::socket::shutdown_both, ignored);
+    return in;
+  }
+
+  boost::asio::io_context ioc_;
+  boost::asio::ssl::context tls_;
+  std::map<std::string, std::unique_ptr<atl::network::HttpClient>> clients_;
+};
+
+inline std::string word_of(atl::OrderSide side) {
+  return side == atl::OrderSide::BUY ? "buy" : "sell";
+}
+
+inline std::string word_of(atl::OrderType type) {
+  switch (type) {
+    case atl::OrderType::LIMIT:
+      return "limit";
+    case atl::OrderType::MARKET:
+      return "market";
+    case atl::OrderType::CONDITIONAL_LIMIT:
+      return "conditional limit";
+    case atl::OrderType::BEST_LIMIT:
+      return "best limit";
+    case atl::OrderType::PRIMARY_LIMIT:
+      return "primary limit";
+    case atl::OrderType::MID_PRICE:
+      return "mid price";
+    case atl::OrderType::STOP_LIMIT:
+      return "stop limit";
+    case atl::OrderType::UNKNOWN:
+    case atl::OrderType::CLOSING_PRICE:
+      break;
+  }
+  return "";
+}
+
+inline std::string word_of(atl::TimeInForce lasts) {
+  switch (lasts) {
+    case atl::TimeInForce::DAY:
+      return "day";
+    case atl::TimeInForce::IMMEDIATE_OR_CANCEL:
+      return "ioc";
+    case atl::TimeInForce::FILL_OR_KILL:
+      return "fok";
+    case atl::TimeInForce::GOOD_TILL_CANCELLED:
+      return "gtc";
+    case atl::TimeInForce::UNKNOWN:
+      break;
+  }
+  return "";
+}
+
+inline atl::OrderStatus status_of(std::string_view word) {
+  if (word == "open") {
+    return atl::OrderStatus::PENDING;
+  }
+  if (word == "partially filled") {
+    return atl::OrderStatus::PARTIAL_FILLED;
+  }
+  if (word == "filled") {
+    return atl::OrderStatus::FILLED;
+  }
+  if (word == "canceled" || word == "expired") {
+    return atl::OrderStatus::CANCELED;
+  }
+  if (word == "rejected") {
+    return atl::OrderStatus::REJECTED;
+  }
+  if (word == "cancel pending") {
+    return atl::OrderStatus::PENDING_CANCEL;
+  }
+  if (word == "replace pending") {
+    return atl::OrderStatus::PENDING_REPLACE;
+  }
+  if (word == "replaced") {
+    return atl::OrderStatus::REPLACED;
+  }
+  return atl::OrderStatus::UNKNOWN;
+}
+
+/** @brief The values a call's templates send. */
+struct Values {
+  std::map<Name, std::string> text_;
+  std::string side_;
+  std::optional<std::chrono::system_clock::time_point> before_;
+  std::optional<atl::Date> from_;
+  std::optional<atl::Date> to_;
+};
+
+/** @brief Runs a spec's calls. */
+class Engine {
+public:
+  Engine(const Spec& spec, Settings settings, std::string env, Transport transport, Clock now)
+  : spec_(&spec),
+    settings_(std::move(settings)),
+    env_(std::move(env)),
+    transport_(std::move(transport)),
+    now_(std::move(now)) {
+    if (std::find(spec.environments_.begin(), spec.environments_.end(), env_) == spec.environments_.end()) {
+      throw std::invalid_argument(spec.name_ + " has no environment `" + env_ + "`");
+    }
+    if (!now_) {
+      now_ = [] {
+        return std::chrono::system_clock::now();
+      };
+    }
+    if (!transport_) {
+      network_ = std::make_unique<Network>();
+      transport_ = [network = network_.get()](const Request& request) {
+        return network->send(request);
+      };
+    }
+  }
+
+  atl::Result<atl::QuoteSnapshot> quote(const atl::InstrumentId& id) {
+    return attempt<atl::QuoteSnapshot>([&] {
+      Values values;
+      values.text_[Name::SYMBOL] = id.symbol_;
+      const auto& call = spec_->quote_;
+      const auto http = read(call, values, {});
+      const Reply reply(http);
+      atl::QuoteSnapshot out;
+      out.instrument_ = id;
+      out.last_price_ = required(call, reply.root(), "price");
+      out.volume_ = number(call, reply.root(), "volume");
+      out.currency_ = atl::Currency(spec_->currency_);
+      out.exchange_time_ = when(call, reply.root());
+      out.received_at_ = now_();
+      return out;
+    });
+  }
+
+  atl::Result<atl::BarSeries> bars(const atl::BarQuery& query) {
+    return attempt<atl::BarSeries>([&] {
+      const auto& listed = spec_->intervals_;
+      if (std::find(listed.begin(), listed.end(), query.interval_) == listed.end()) {
+        refuse(
+          "unsupported_interval",
+          spec_->name_ + " gives no " + std::string(atl::bar_interval_name(query.interval_)) + " bars"
+        );
+      }
+      Values values;
+      values.text_[Name::SYMBOL] = query.instrument_.symbol_;
+      values.text_[Name::INTERVAL] = std::string(atl::bar_interval_name(query.interval_));
+      values.text_[Name::COUNT] = std::to_string(query.count_);
+      values.text_[Name::ADJUSTED] = query.adjusted_ ? "adjusted" : "unadjusted";
+      values.before_ = query.before_;
+      atl::BarSeries out;
+      out.instrument_ = query.instrument_;
+      out.interval_ = query.interval_;
+      out.stamp_ = atl::BarStamp::OPEN;
+      out.currency_ = atl::Currency(spec_->currency_);
+      out.adjusted_ = query.adjusted_;
+      const auto wanted = static_cast<std::size_t>(std::max(query.count_, 0));
+      listing(spec_->bars_, values, [&](const json::value& row) {
+        const auto& call = spec_->bars_;
+        atl::Bar bar;
+        const auto at = when(call, &row);
+        if (!at) {
+          throw std::runtime_error("a bar has no time");
+        }
+        bar.timestamp_ = *at;
+        bar.open_ = required(call, &row, "open");
+        bar.high_ = required(call, &row, "high");
+        bar.low_ = required(call, &row, "low");
+        bar.close_ = required(call, &row, "close");
+        bar.volume_ = required(call, &row, "volume");
+        bar.traded_value_ = number(call, &row, "traded_value");
+        out.bars_.push_back(bar);
+        return out.bars_.size() >= wanted;
+      });
+      std::sort(out.bars_.begin(), out.bars_.end(), [](const atl::Bar& lhs, const atl::Bar& rhs) {
+        return lhs.timestamp_ < rhs.timestamp_;
+      });
+      out.bars_.erase(
+        std::unique(
+          out.bars_.begin(), out.bars_.end(),
+          [](const atl::Bar& lhs, const atl::Bar& rhs) {
+            return lhs.timestamp_ == rhs.timestamp_;
+          }
+        ),
+        out.bars_.end()
+      );
+      if (out.bars_.size() > wanted) {
+        out.bars_.erase(out.bars_.begin(), out.bars_.end() - static_cast<std::ptrdiff_t>(wanted));
+      }
+      out.received_at_ = now_();
+      return out;
+    });
+  }
+
+  atl::Result<atl::HoldingsSnapshot> holdings() {
+    return attempt<atl::HoldingsSnapshot>([&] {
+      const auto& call = spec_->holdings_;
+      const atl::Currency currency(spec_->currency_);
+      atl::HoldingsSnapshot out;
+      listing(call, {}, [&](const json::value& row) {
+        atl::HoldingPosition position;
+        position.instrument_ = instrument_of(required_text(call, &row, "symbol"));
+        position.name_ = text(call, &row, "name").value_or("");
+        position.quantity_ = required(call, &row, "quantity");
+        position.sellable_quantity_ = number(call, &row, "sellable");
+        position.average_purchase_price_ = number(call, &row, "average_price").value_or(atl::Decimal64());
+        position.last_price_ = number(call, &row, "last_price").value_or(atl::Decimal64());
+        position.market_value_ = atl::Money{number(call, &row, "market_value").value_or(atl::Decimal64()), currency};
+        position.unrealized_profit_loss_ =
+          atl::Money{number(call, &row, "profit_loss").value_or(atl::Decimal64()), currency};
+        out.positions_.push_back(std::move(position));
+        return false;
+      });
+      out.sellable_basis_.coverage_ = atl::SellableBasis::Coverage::WHOLE_HOLDING;
+      out.sellable_basis_.resting_ = atl::SellableBasis::RestingTreatment::DEDUCT;
+      out.received_at_ = now_();
+      return out;
+    });
+  }
+
+  atl::Result<atl::Instrument> instrument(const atl::InstrumentId& id) {
+    return attempt<atl::Instrument>([&] {
+      Values values;
+      values.text_[Name::SYMBOL] = id.symbol_;
+      const auto& call = spec_->instrument_;
+      const auto http = read(call, values, {});
+      const Reply reply(http);
+      atl::Instrument out;
+      out.id_ = id;
+      out.name_ = text(call, reply.root(), "name").value_or(id.symbol_);
+      out.currency_ = atl::Currency(spec_->currency_);
+      out.lot_size_ = number(call, reply.root(), "lot");
+      if (const auto tick = number(call, reply.root(), "tick")) {
+        out.price_rule_.kind_ = atl::PriceRule::Kind::STATED;
+        out.price_rule_.bands_.push_back({atl::Decimal64(), *tick});
+        out.price_rule_.source_ = spec_->name_ + "'s instrument reply";
+      }
+      return out;
+    });
+  }
+
+  atl::Result<atl::BuyingPower> buying_power(const atl::Currency& currency) {
+    return attempt<atl::BuyingPower>([&] {
+      if (!spec_->buying_power_) {
+        refuse("buying_power_unsupported", spec_->name_ + " gives no buying power");
+      }
+      const auto& call = *spec_->buying_power_;
+      Values values;
+      values.text_[Name::CURRENCY] = currency.str();
+      const auto http = read(call, values, {});
+      const Reply reply(http);
+      const auto stated = text(call, reply.root(), "currency");
+      return atl::BuyingPower{
+        atl::Money{required(call, reply.root(), "cash"), stated ? atl::Currency(*stated) : currency}, now_()
+      };
+    });
+  }
+
+  atl::Result<std::string> place(const atl::OrderRequest& order) {
+    return attempt<std::string>([&] {
+      const auto& call = spec_->place_;
+      Values values = order_values(order);
+      values.text_[Name::QUANTITY] = order.quantity_.str();
+      check_placement(call, order, values.side_);
+      if (order.type_ == atl::OrderType::LIMIT) {
+        if (!order.price_) {
+          refuse("missing_price", "a limit order needs its price");
+        }
+        values.text_[Name::PRICE] = order.price_->str();
+      }
+      const auto http = write(call, values);
+      const Reply reply(http);
+      std::vector<std::string> parts;
+      for (const auto& part : spec_->parts_) {
+        std::optional<std::string> written;
+        if (find_word(call, part) != nullptr) {
+          written = text(call, reply.root(), part);
+        } else if (part == "symbol") {
+          written = order.instrument_.symbol_;
+        }
+        parts.push_back(written.value_or(""));
+      }
+      const auto reference = compose(parts);
+      if (!reference) {
+        throw Failure{unknown("place: the reply carries no order reference; the outcome is unknown", reply.status())};
+      }
+      return *reference;
+    });
+  }
+
+  std::optional<atl::BrokerError> cancel(const std::string& reference, const atl::OrderRequest& placed) {
+    auto done = attempt<bool>([&] {
+      Values values = order_values(placed);
+      const auto parts = split(reference);
+      for (std::size_t index = 0; index < parts.size(); ++index) {
+        const auto& part = spec_->parts_[index];
+        values.text_
+          [part == "order_id" ?
+              Name::ORDER_ID :
+              part == "branch" ?
+              Name::BRANCH :
+              Name::SYMBOL] = parts[index];
+      }
+      if (placed.type_ == atl::OrderType::LIMIT && placed.price_) {
+        values.text_[Name::PRICE] = placed.price_->str();
+      }
+      write(spec_->cancel_, values);
+      return true;
+    });
+    return done ? std::nullopt : std::optional<atl::BrokerError>(std::move(done.error()));
+  }
+
+  atl::Result<std::vector<atl::OrderSnapshot>> working_orders() {
+    return orders(spec_->working_orders_, {});
+  }
+
+  atl::Result<std::vector<atl::OrderSnapshot>> order_history(const atl::Date& start, const atl::Date& end) {
+    Values values;
+    values.from_ = start;
+    values.to_ = end;
+    return orders(spec_->order_history_, values);
+  }
+
+private:
+  template <class T, class Make>
+  atl::Result<T> attempt(Make make) {
+    try {
+      return atl::Result<T>(make());
+    } catch (const Failure& failure) {
+      return atl::Result<T>(failure.error_);
+    } catch (const std::exception& raised) {
+      return atl::Result<T>(unknown(std::string("unreadable reply: ") + raised.what()));
+    }
+  }
+
+  atl::InstrumentId instrument_of(std::string symbol) const {
+    return atl::InstrumentId{spec_->country_, spec_->venue_, std::move(symbol)};
+  }
+
+  Values order_values(const atl::OrderRequest& order) const {
+    Values values;
+    values.side_ = word_of(order.side_);
+    values.text_[Name::SYMBOL] = order.instrument_.symbol_;
+    values.text_[Name::SIDE] = values.side_;
+    values.text_[Name::ORDER_TYPE] = word_of(order.type_);
+    values.text_[Name::TIME_IN_FORCE] = word_of(order.time_in_force_);
+    values.text_[Name::VENUE] = std::string(atl::venue_name(order.venue_));
+    return values;
+  }
+
+  const Table* table(const std::string& field) const {
+    for (const auto& one : spec_->tables_) {
+      if (one.field_ == field) {
+        return &one;
+      }
+    }
+    return nullptr;
+  }
+
+  /** The words a placement sends, each mapped, or a refusal before sending. */
+  void check_placement(const Call& call, const atl::OrderRequest& order, const std::string& side) const {
+    bool sided = false;
+    bool typed = false;
+    bool lasting = false;
+    const auto unsupported = [&](const std::string& what) {
+      refuse("order_unsupported", spec_->name_ + " does not take " + what);
+    };
+    for (const auto& one : call.path_) {
+      sided = sided || !one.side_.empty();
+    }
+    for (const auto* fields : {&call.request_, &call.headers_}) {
+      for (const auto& field : *fields) {
+        for (const auto& one : field.value_) {
+          sided = sided || !one.side_.empty();
+        }
+        const auto* sent = pick(field.value_, env_, side);
+        if (sent == nullptr) {
+          continue;
+        }
+        for (const auto& piece : *sent) {
+          if (!piece.value_) {
+            continue;
+          }
+          std::string word;
+          if (piece.name_ == Name::SIDE) {
+            sided = true;
+            word = side;
+          } else if (piece.name_ == Name::ORDER_TYPE) {
+            typed = true;
+            word = word_of(order.type_);
+          } else if (piece.name_ == Name::TIME_IN_FORCE) {
+            lasting = true;
+            word = word_of(order.time_in_force_);
+          } else {
+            continue;
+          }
+          if (const auto* codes = table(field.name_); codes != nullptr && !code_of(*codes, word)) {
+            unsupported(word + " for " + side + " orders");
+          }
+        }
+      }
+    }
+    if (!sided) {
+      unsupported("an order: the spec does not say its side");
+    }
+    if (!typed && order.type_ != atl::OrderType::LIMIT) {
+      unsupported(word_of(order.type_) + " orders: the spec sends no order type");
+    }
+    if (!lasting && order.time_in_force_ != atl::TimeInForce::DAY) {
+      unsupported(word_of(order.time_in_force_) + " orders: the spec sends no time in force");
+    }
+  }
+
+  static std::optional<std::string> code_of(const Table& codes, const std::string& word) {
+    for (const auto& [code, named] : codes.codes_) {
+      if (named == word) {
+        return code;
+      }
+    }
+    return std::nullopt;
+  }
+
+  /** A template's text, or none when an absent `?` value leaves it out. */
+  std::optional<std::string> render(
+    const Template& pieces, const Values& values, const std::string& field, bool dry
+  ) const {
+    std::string out;
+    for (const auto& piece : pieces) {
+      if (!piece.value_) {
+        out += piece.text_;
+        continue;
+      }
+      std::optional<std::string> got;
+      switch (piece.name_) {
+        case Name::LOGIN:
+        case Name::OPTION: {
+          const auto& from = piece.name_ == Name::LOGIN ? settings_.login_ : settings_.options_;
+          const auto found = from.find(piece.arg_);
+          got = found == from.end() ? std::nullopt : found->second;
+          break;
+        }
+        case Name::TOKEN:
+          got = dry ? std::optional<std::string>("") : token_;
+          break;
+        case Name::BEFORE:
+          if (values.before_) {
+            got = format_time(*values.before_, piece.format_, piece.pattern_, spec_->utc_offset_);
+          }
+          break;
+        case Name::FROM:
+        case Name::TO: {
+          const auto& date = piece.name_ == Name::FROM ? values.from_ : values.to_;
+          if (date) {
+            got = format_date(*date, piece.pattern_);
+          }
+          break;
+        }
+        default: {
+          const auto found = values.text_.find(piece.name_);
+          if (found != values.text_.end()) {
+            got = found->second;
+          }
+        }
+      }
+      const bool word = piece.name_ == Name::SIDE || piece.name_ == Name::ORDER_TYPE ||
+        piece.name_ == Name::TIME_IN_FORCE || piece.name_ == Name::VENUE || piece.name_ == Name::INTERVAL ||
+        piece.name_ == Name::ADJUSTED;
+      if (got && word) {
+        if (const auto* codes = table(field)) {
+          auto code = code_of(*codes, *got);
+          if (!code) {
+            refuse("unmapped_value", "`" + field + "` has no code for `" + *got + "`");
+          }
+          got = std::move(code);
+        }
+      }
+      if (!got) {
+        if (piece.absent_ == Absent::OMIT) {
+          return std::nullopt;
+        }
+        if (piece.absent_ == Absent::REQUIRED) {
+          refuse("missing_value", "`" + field + "` has no value to send");
+        }
+        got = piece.otherwise_;
+      }
+      out += *got;
+    }
+    return out;
+  }
+
+  std::string origin(const Call& call, std::string& base) const {
+    for (const auto& host : spec_->hosts_) {
+      if (host.name_ != call.host_) {
+        continue;
+      }
+      if (const auto* url = pick(host.urls_, env_, "")) {
+        const auto scheme = url->find("://");
+        const auto slash = url->find('/', scheme + 3);
+        base = slash == std::string::npos ? "" : url->substr(slash);
+        while (!base.empty() && base.back() == '/') {
+          base.pop_back();
+        }
+        return slash == std::string::npos ? *url : url->substr(0, slash);
+      }
+    }
+    refuse("no_host", call.name_ + " has no host on " + env_);
+  }
+
+  /** The request a call sends, with a page's extra fields; `dry` checks it before there is a token. */
+  Request build(
+    const Call& call, const Values& values, const std::vector<std::pair<std::string, std::string>>& extra,
+    bool dry = false
+  ) const {
+    Request request;
+    request.method_ = call.method_;
+    std::string base;
+    request.origin_ = origin(call, base);
+    const auto* path = pick(call.path_, env_, values.side_);
+    if (path == nullptr) {
+      refuse("no_path", call.name_ + " has no path here");
+    }
+    std::vector<std::string> in_path;
+    request.target_ = base;
+    for (const auto& segment : *path) {
+      if (!segment.field_) {
+        request.target_ += segment.text_;
+        continue;
+      }
+      std::optional<std::string> sent;
+      for (const auto& field : call.request_) {
+        if (field.name_ == segment.text_) {
+          if (const auto* one = pick(field.value_, env_, values.side_)) {
+            sent = render(*one, values, field.name_, dry);
+          }
+        }
+      }
+      if (!sent || sent->empty() || *sent == "." || *sent == "..") {
+        refuse("invalid_path_value", call.name_ + ": `" + segment.text_ + "` is not a path segment");
+      }
+      request.target_ += encode(*sent);
+      in_path.push_back(segment.text_);
+    }
+    std::vector<std::pair<std::string, std::string>> fields;
+    for (const auto& field : call.request_) {
+      if (std::find(in_path.begin(), in_path.end(), field.name_) != in_path.end()) {
+        continue;
+      }
+      if (const auto* one = pick(field.value_, env_, values.side_)) {
+        if (auto sent = render(*one, values, field.name_, dry)) {
+          fields.emplace_back(field.name_, std::move(*sent));
+        }
+      }
+    }
+    const bool token = spec_->token_ && &call == &*spec_->token_;
+    for (const auto* headers : {&spec_->headers_, &call.headers_}) {
+      if (token && headers == &spec_->headers_) {
+        continue;
+      }
+      for (const auto& field : *headers) {
+        if (const auto* one = pick(field.value_, env_, values.side_)) {
+          if (auto sent = render(*one, values, field.name_, dry)) {
+            request.headers_.emplace_back(field.name_, std::move(*sent));
+          }
+        }
+      }
+    }
+    for (const auto& [name, sent] : extra) {
+      if (name.rfind("headers.", 0) == 0) {
+        request.headers_.emplace_back(name.substr(8), sent);
+      } else {
+        fields.emplace_back(name, sent);
+      }
+    }
+    for (const auto& [name, sent] : request.headers_) {
+      if (sent.find_first_of("\r\n") != std::string::npos || name.find_first_of("\r\n:") != std::string::npos) {
+        refuse("invalid_header", call.name_ + ": header `" + name + "` holds a line break");
+      }
+    }
+    if (call.body_ == Body::JSON) {
+      json::object body;
+      for (const auto& [name, sent] : fields) {
+        body[name] = sent;
+      }
+      request.body_ = json::serialize(body);
+      request.headers_.emplace_back("Content-Type", "application/json");
+      return request;
+    }
+    std::string query;
+    for (const auto& [name, sent] : fields) {
+      query += (query.empty() ? "" : "&") + encode(name) + "=" + encode(sent);
+    }
+    if (call.body_ == Body::FORM) {
+      request.body_ = query;
+      request.headers_.emplace_back("Content-Type", "application/x-www-form-urlencoded");
+    } else if (!query.empty()) {
+      request.target_ += "?" + query;
+    }
+    return request;
+  }
+
+  bool holds(const Pred& pred, const Reply& reply) const {
+    for (const auto& cond : pred) {
+      bool any = false;
+      std::optional<std::string> written;
+      if (!cond.status_) {
+        written = reply.text(cond.path_);
+      }
+      for (const auto& lit : cond.lits_) {
+        if (!lit.env_.empty() && lit.env_ != env_) {
+          continue;
+        }
+        any = any ||
+          (cond.status_ ? reply.status() >= lit.low_ && reply.status() <= lit.high_ : written && *written == lit.text_);
+      }
+      if (!any) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool success(const Call& call, const Reply& reply) const {
+    return reply.status() >= 200 && reply.status() <= 299 && holds(call.ok_ ? *call.ok_ : spec_->ok_, reply);
+  }
+
+  bool matches_any(const std::vector<Pred>& preds, const Reply& reply) const {
+    return std::any_of(preds.begin(), preds.end(), [&](const Pred& pred) {
+      return holds(pred, reply);
+    });
+  }
+
+  /** The error of a reply that is not a success; on a read only, it may be a refused login or a wait. */
+  atl::BrokerError failed(const Call& call, const Reply& reply, bool order) {
+    atl::BrokerError error = unknown(call.name_ + " answered " + std::to_string(reply.status()), reply.status());
+    if (!spec_->code_.empty()) {
+      error.broker_code_ = reply.text(spec_->code_).value_or("");
+    }
+    if (!spec_->message_.empty()) {
+      if (auto said = reply.text(spec_->message_)) {
+        error.message_ += ": " + *said;
+      }
+    }
+    const bool unauthorized = matches_any(spec_->unauthorized_, reply);
+    if (unauthorized) {
+      token_.reset();
+    }
+    if (order) {
+      error.message_ += "; the outcome is unknown";
+      return error;
+    }
+    if (unauthorized) {
+      error.category_ = atl::ErrorCategory::AUTHENTICATION;
+    } else if (matches_any(spec_->rate_limited_, reply)) {
+      error.category_ = atl::ErrorCategory::RATE_LIMIT;
+    } else if (reply.status() < 200 || reply.status() > 299) {
+      error.category_ = atl::ErrorCategory::HTTP;
+    }
+    return error;
+  }
+
+  atl::network::HttpResponse dispatch(const Request& request, bool order) {
+    try {
+      return transport_(request);
+    } catch (const std::exception& lost) {
+      atl::BrokerError error;
+      error.category_ = atl::ErrorCategory::TRANSPORT;
+      error.reached_broker_ = true;
+      error.message_ = std::string("no reply") + (order ? ", the outcome is unknown: " : ": ") + lost.what();
+      throw Failure{std::move(error)};
+    }
+  }
+
+  /** Gets a token where the spec has one; any failure is before the call, so nothing of it was sent. */
+  void ensure_token() {
+    if (!spec_->token_ || (token_ && (!expires_ || now_() + std::chrono::seconds(60) < *expires_))) {
+      return;
+    }
+    const auto& call = *spec_->token_;
+    const auto failed_token = [](std::string why) {
+      atl::BrokerError error;
+      error.category_ = atl::ErrorCategory::AUTHENTICATION;
+      error.reached_broker_ = false;
+      error.message_ = "not sent: the token request failed: " + std::move(why);
+      return Failure{std::move(error)};
+    };
+    try {
+      const auto http = transport_(build(call, {}, {}));
+      const Reply reply(http);
+      const bool two = reply.status() >= 200 && reply.status() <= 299;
+      if (!two || (call.ok_ && !holds(*call.ok_, reply))) {
+        throw failed_token("it answered " + std::to_string(reply.status()));
+      }
+      auto got = text(call, reply.root(), "token");
+      if (!got || got->empty()) {
+        throw failed_token("its reply has no token");
+      }
+      expires_.reset();
+      if (const auto in = number(call, reply.root(), "expires_in")) {
+        auto seconds = in->coefficient();
+        for (auto scale = in->scale(); scale > 0; --scale) {
+          seconds /= 10;
+        }
+        expires_ = now_() + std::chrono::seconds(seconds);
+      } else if (const auto* word = find_word(call, "expires_at")) {
+        if (const auto at = text(call, reply.root(), "expires_at")) {
+          expires_ = moment(parse_time(*at, word->format_, word->pattern_), false);
+        }
+      }
+      token_ = std::move(got);
+    } catch (const Failure& failure) {
+      if (!failure.error_.reached_broker_) {
+        throw;
+      }
+      throw failed_token(failure.error_.message_);
+    } catch (const std::exception& raised) {
+      throw failed_token(raised.what());
+    }
+  }
+
+  /** Sends a read and returns its successful reply. */
+  atl::network::HttpResponse read(
+    const Call& call, const Values& values, const std::vector<std::pair<std::string, std::string>>& extra
+  ) {
+    if (!call.incomplete_.empty()) {
+      throw Failure{atl::adapter::incomplete_listing(call.name_ + " is incomplete: " + call.incomplete_)};
+    }
+    build(call, values, extra, true);
+    ensure_token();
+    auto http = dispatch(build(call, values, extra), false);
+    const Reply reply(http);
+    if (!success(call, reply)) {
+      throw Failure{failed(call, reply, false)};
+    }
+    return http;
+  }
+
+  /** Sends an order call: a success, a refusal the spec lists, or an unknown outcome. */
+  atl::network::HttpResponse write(const Call& call, const Values& values) {
+    build(call, values, {}, true);
+    ensure_token();
+    const auto request = build(call, values, {});
+    auto http = dispatch(request, true);
+    const Reply reply(http);
+    if (success(call, reply)) {
+      return http;
+    }
+    for (const auto& refusal : call.refused_) {
+      if (holds(refusal.pred_, reply) && unacknowledged(refusal, reply)) {
+        atl::BrokerError error = failed(call, reply, true);
+        error.category_ = atl::ErrorCategory::INVALID_ARGUMENT;
+        error.message_ = call.name_ + " refused (" + refusal.name_ + ")";
+        if (!spec_->message_.empty()) {
+          if (auto said = reply.text(spec_->message_)) {
+            error.message_ += ": " + *said;
+          }
+        }
+        throw Failure{std::move(error)};
+      }
+    }
+    throw Failure{failed(call, reply, true)};
+  }
+
+  /** Whether every acknowledgement field is absent or in an empty form; an unreadable path blocks it. */
+  static bool unacknowledged(const Refusal& refusal, const Reply& reply) {
+    for (const auto& ack : refusal.acknowledgement_) {
+      const json::value* value = nullptr;
+      const auto found = find(reply.root(), ack.path_, value);
+      if (found == Found::ABSENT) {
+        continue;
+      }
+      if (found == Found::LEFT) {
+        return false;
+      }
+      if (value->is_string()) {
+        const std::string_view written(value->as_string());
+        const bool zeros = !written.empty() && written.find_first_not_of('0') == std::string_view::npos;
+        if (written.empty() || (ack.zero_ && zeros)) {
+          continue;
+        }
+        return false;
+      }
+      const bool zero = (value->is_int64() && value->as_int64() == 0) ||
+        (value->is_uint64() && value->as_uint64() == 0) || (value->is_double() && value->as_double() == 0.0);
+      if (!(ack.zero_ && zero)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static const Word* find_word(const Call& call, std::string_view word) {
+    for (const auto& one : call.response_) {
+      if (one.word_ == word) {
+        return &one;
+      }
+    }
+    return nullptr;
+  }
+
+  static std::optional<std::string> text(const Call& call, const json::value* root, std::string_view word) {
+    const auto* found = find_word(call, word);
+    const json::value* value = nullptr;
+    if (found == nullptr || find(root, found->path_, value) != Found::VALUE || value->is_null()) {
+      return std::nullopt;
+    }
+    auto written = text_of(*value);
+    if (!written) {
+      throw std::runtime_error(std::string(word) + " is not a text");
+    }
+    return written;
+  }
+
+  static std::string required_text(const Call& call, const json::value* root, std::string_view word) {
+    auto written = text(call, root, word);
+    if (!written || written->empty()) {
+      throw std::runtime_error(std::string(word) + " is missing");
+    }
+    return std::move(*written);
+  }
+
+  static std::optional<atl::Decimal64> number(const Call& call, const json::value* root, std::string_view word) {
+    const auto* found = find_word(call, word);
+    const json::value* value = nullptr;
+    if (found == nullptr || find(root, found->path_, value) != Found::VALUE) {
+      return std::nullopt;
+    }
+    return number_of(*value);
+  }
+
+  static atl::Decimal64 required(const Call& call, const json::value* root, std::string_view word) {
+    const auto got = number(call, root, word);
+    if (!got) {
+      throw std::runtime_error(std::string(word) + " is missing");
+    }
+    return *got;
+  }
+
+  /** A stamp's instant: a date alone is its local midnight where `dates` says so, a time alone today's. */
+  std::optional<std::chrono::system_clock::time_point> moment(const Stamp& stamp, bool dates) const {
+    if (stamp.instant_) {
+      return stamp.instant_;
+    }
+    if (stamp.date_ && (stamp.millis_ || dates)) {
+      return instant(*stamp.date_, stamp.millis_.value_or(0), spec_->utc_offset_);
+    }
+    if (stamp.millis_) {
+      return instant(local_date(now_(), spec_->utc_offset_), *stamp.millis_, spec_->utc_offset_);
+    }
+    return std::nullopt;
+  }
+
+  /** The time a reply states: `ordered_at`, or `date` and `time`, each in its format. */
+  std::optional<std::chrono::system_clock::time_point> when(
+    const Call& call, const json::value* root, bool* assumed = nullptr
+  ) const {
+    Stamp stamp;
+    for (const char* word : {"ordered_at", "date", "time"}) {
+      const auto* found = find_word(call, word);
+      if (found == nullptr) {
+        continue;
+      }
+      const auto written = text(call, root, word);
+      if (!written || written->empty()) {
+        continue;
+      }
+      const auto read = parse_time(*written, found->format_, found->pattern_);
+      stamp.instant_ = stamp.instant_ ? stamp.instant_ : read.instant_;
+      stamp.date_ = stamp.date_ ? stamp.date_ : read.date_;
+      stamp.millis_ = stamp.millis_ ? stamp.millis_ : read.millis_;
+    }
+    if (assumed != nullptr) {
+      *assumed = !stamp.instant_ && !stamp.date_ && stamp.millis_;
+      if (!stamp.instant_ && stamp.date_ && !stamp.millis_) {
+        return std::nullopt;
+      }
+    }
+    return moment(stamp, true);
+  }
+
+  /** A reference from its parts, or none when a part is empty or holds a separator. */
+  std::optional<std::string> compose(const std::vector<std::string>& parts) const {
+    std::string out;
+    for (std::size_t index = 0; index < parts.size(); ++index) {
+      if (parts[index].empty()) {
+        return std::nullopt;
+      }
+      for (const auto& separator : spec_->separators_) {
+        if (parts[index].find(separator) != std::string::npos) {
+          return std::nullopt;
+        }
+      }
+      out += (index == 0 ? "" : spec_->separators_[index - 1]) + parts[index];
+    }
+    return out;
+  }
+
+  /** A reference's parts, or a refusal before sending. */
+  std::vector<std::string> split(const std::string& reference) const {
+    std::vector<std::string> parts;
+    std::size_t from = 0;
+    for (const auto& separator : spec_->separators_) {
+      const auto at = reference.find(separator, from);
+      if (at == std::string::npos) {
+        refuse("invalid_reference", "`" + reference + "` is not a reference of " + spec_->name_);
+      }
+      parts.push_back(reference.substr(from, at - from));
+      from = at + separator.size();
+    }
+    parts.push_back(reference.substr(from));
+    if (!compose(parts) || *compose(parts) != reference) {
+      refuse("invalid_reference", "`" + reference + "` is not a reference of " + spec_->name_);
+    }
+    return parts;
+  }
+
+  /** A code's word through a field's table; the code itself where the field has none. */
+  std::optional<std::string> word(const Call& call, const json::value& row, std::string_view kind) const {
+    const auto* found = find_word(call, kind);
+    if (found == nullptr) {
+      return std::nullopt;
+    }
+    const auto written = text(call, &row, kind);
+    if (!written) {
+      return std::nullopt;
+    }
+    if (const auto* codes = table(found->table_)) {
+      for (const auto& [code, named] : codes->codes_) {
+        if (code == *written) {
+          return named;
+        }
+      }
+      return std::string();
+    }
+    return written;
+  }
+
+  atl::Result<std::vector<atl::OrderSnapshot>> orders(const Call& call, const Values& values) {
+    return attempt<std::vector<atl::OrderSnapshot>>([&] {
+      std::vector<atl::OrderSnapshot> out;
+      listing(call, values, [&](const json::value& row) {
+        atl::OrderSnapshot order;
+        std::vector<std::string> parts;
+        for (const auto& part : spec_->parts_) {
+          parts.push_back(text(call, &row, part).value_or(""));
+        }
+        const auto reference = compose(parts);
+        if (!reference) {
+          throw Failure{atl::adapter::incomplete_listing(call.name_ + " listed an order its reference cannot name")};
+        }
+        order.order_id_ = *reference;
+        order.instrument_ = instrument_of(required_text(call, &row, "symbol"));
+        order.name_ = text(call, &row, "name").value_or("");
+        const auto side = word(call, row, "side");
+        if (side != std::optional<std::string>("buy") && side != std::optional<std::string>("sell")) {
+          throw Failure{atl::adapter::incomplete_listing(call.name_ + " listed an order of an unknown side")};
+        }
+        order.side_ = *side == "buy" ? atl::OrderSide::BUY : atl::OrderSide::SELL;
+        const auto type = word(call, row, "order_type").value_or("");
+        order.type_ = type == "limit" ?
+          atl::OrderType::LIMIT :
+          type == "market" ?
+          atl::OrderType::MARKET :
+          atl::OrderType::UNKNOWN;
+        const auto lasts = word(call, row, "time_in_force").value_or("");
+        order.time_in_force_ = lasts == "day" ?
+          atl::TimeInForce::DAY :
+          lasts == "ioc" ?
+          atl::TimeInForce::IMMEDIATE_OR_CANCEL :
+          lasts == "fok" ?
+          atl::TimeInForce::FILL_OR_KILL :
+          lasts == "gtc" ?
+          atl::TimeInForce::GOOD_TILL_CANCELLED :
+          atl::TimeInForce::UNKNOWN;
+        order.status_ = status_of(word(call, row, "status").value_or(""));
+        order.quantity_ = required(call, &row, "quantity");
+        order.price_ = number(call, &row, "price");
+        order.currency_ = atl::Currency(spec_->currency_);
+        if (const auto filled = number(call, &row, "filled")) {
+          order.execution_.filled_quantity_ = *filled;
+        } else if (const auto remaining = number(call, &row, "remaining")) {
+          order.execution_.filled_quantity_ =
+            atl::decimal_subtract(order.quantity_, *remaining).value_or(atl::Decimal64());
+        }
+        order.execution_.average_filled_price_ = number(call, &row, "average_price");
+        bool assumed = false;
+        order.ordered_at_ = when(call, &row, &assumed);
+        order.ordered_date_assumed_ = assumed;
+        out.push_back(std::move(order));
+        return false;
+      });
+      return out;
+    });
+  }
+
+  /** Reads every page of a listing, each row to `take`, until it ends or `take` says it has enough. */
+  template <class Take>
+  void listing(const Call& call, const Values& values, Take take) {
+    const auto incomplete = [&](const std::string& why) {
+      return Failure{atl::adapter::incomplete_listing(call.name_ + " is incomplete: " + why)};
+    };
+    std::vector<std::pair<std::string, std::string>> carried;
+    std::vector<std::vector<std::pair<std::string, std::string>>> sent;
+    const auto* paging = call.paging_ ? &*call.paging_ : nullptr;
+    for (int page = 0;; ++page) {
+      std::vector<std::pair<std::string, std::string>> extra;
+      if (paging != nullptr) {
+        for (const auto& field : paging->request_) {
+          if (page > 0) {
+            extra.emplace_back(field.field_, field.next_);
+          } else if (field.first_) {
+            extra.emplace_back(field.field_, *field.first_);
+          }
+        }
+      }
+      extra.insert(extra.end(), carried.begin(), carried.end());
+      const auto http = read(call, values, extra);
+      const Reply reply(http);
+      const json::value* rows = nullptr;
+      if (find(reply.root(), call.rows_, rows) != Found::VALUE || !rows->is_array()) {
+        throw incomplete("the reply has no rows");
+      }
+      const auto& items = rows->as_array();
+      if (paging != nullptr && paging->full_page_ > 0 && items.size() >= paging->full_page_) {
+        throw incomplete("a full page may have left rows out");
+      }
+      for (const auto& row : items) {
+        if (take(row)) {
+          return;
+        }
+      }
+      if (paging == nullptr) {
+        return;
+      }
+      std::vector<std::pair<std::string, std::string>> next;
+      bool cursor = !paging->carry_.empty();
+      for (const auto& carry : paging->carry_) {
+        auto got = reply.text(carry.from_, true);
+        if (got && !got->empty()) {
+          next.emplace_back(carry.field_, std::move(*got));
+        } else {
+          cursor = false;
+        }
+      }
+      if (paging->more_) {
+        const auto flag = reply.text(paging->more_->path_, true);
+        const auto in = [&](const std::optional<Flag>& listed) {
+          return flag && listed &&
+            std::find(listed->values_.begin(), listed->values_.end(), *flag) != listed->values_.end();
+        };
+        if (in(paging->last_) || (!flag && paging->absent_last_)) {
+          return;
+        }
+        if (!in(paging->more_)) {
+          throw incomplete(flag ? "the page flag says `" + *flag + "`" : "the page flag is missing");
+        }
+        if (!cursor) {
+          throw incomplete("another page follows, but the reply gives no cursor for it");
+        }
+      } else if (next.empty()) {
+        return;
+      }
+      if (std::find(sent.begin(), sent.end(), next) != sent.end() || next == carried) {
+        throw incomplete("the cursor repeats");
+      }
+      if (page + 1 >= paging->max_pages_) {
+        throw incomplete("it stopped at " + std::to_string(paging->max_pages_) + " pages with more offered");
+      }
+      sent.push_back(carried);
+      carried = std::move(next);
+    }
+  }
+
+  const Spec* spec_;
+  Settings settings_;
+  std::string env_;
+  std::unique_ptr<Network> network_;
+  Transport transport_;
+  Clock now_;
+  std::optional<std::string> token_;
+  std::optional<std::chrono::system_clock::time_point> expires_;
+};
+
+} // namespace engine

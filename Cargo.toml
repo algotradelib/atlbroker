@@ -9,8 +9,8 @@ repository = "https://github.com/algotradelib/atlbroker"
 readme = "README.md"
 keywords = ["trading", "broker", "code-generation"]
 categories = ["command-line-utilities"]
-# The reference is compiled into the binary (include_str!), so it is part of the package.
-include = ["src/**", "docs/reference/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE"]
+# The reference and the runtime are compiled into the binary (include_str!), so they are part of the package.
+include = ["src/**", "runtime/**", "docs/reference/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE"]
 
 [lib]
 name = "atlbroker"
