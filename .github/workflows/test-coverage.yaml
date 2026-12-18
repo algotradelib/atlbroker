@@ -1,4 +1,5 @@
-# Coverage of atlbroker's Rust code by every test; the tests run the binary as a child process, and it is measured too.
+# Coverage of atlbroker's Rust code by every test, the C++ ones included; the tests run the binary as a child process,
+# and it is measured too.
 on:
   workflow_dispatch:
   push:
@@ -7,6 +8,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'src/**'
+      - 'runtime/**'
       - 'tests/**'
       # Read by the tests: the reference's list of diagnostics.
       - 'docs/reference/**'
@@ -18,6 +20,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'src/**'
+      - 'runtime/**'
       - 'tests/**'
       # Read by the tests: the reference's list of diagnostics.
       - 'docs/reference/**'
@@ -36,7 +39,31 @@ jobs:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
 
+      - id: atl
+        uses: algotradelib/.github/actions/setup-atl@main
+
+      # Catch2 is not in the library's package: built here, as in cpp-check.yaml.
+      - name: Catch2 source
+        run: git clone --depth 1 --branch v3.8.1 https://github.com/catchorg/Catch2.git "$RUNNER_TEMP/catch2-src"
+
+      - uses: threeal/cmake-action@v2.1.0
+        with:
+          source-dir: ${{ runner.temp }}/catch2-src
+          build-dir: ${{ runner.temp }}/catch2-build
+          options: |
+            CMAKE_BUILD_TYPE=Release
+            BUILD_TESTING=OFF
+            CMAKE_CXX_STANDARD=17
+            "CMAKE_INSTALL_PREFIX=${{ runner.temp }}/catch2"
+
+      - name: Catch2 install
+        run: |
+          cmake --install "$RUNNER_TEMP/catch2-build"
+          echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/catch2:$CMAKE_PREFIX_PATH" >> "$GITHUB_ENV"
+
       - name: Coverage
+        env:
+          ATLBROKER_TEST_PREFIX: ${{ steps.atl.outputs.path }}
         run: cargo llvm-cov --locked --lcov --output-path lcov.info
 
       - name: Upload coverage reports to Codecov

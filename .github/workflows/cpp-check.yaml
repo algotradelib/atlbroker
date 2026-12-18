@@ -1,0 +1,81 @@
+# The C++ side: every generated header compiled with warnings as errors, and the sample's rules run, against the
+# installed algotradelib, on each platform's compiler.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master, 'hotfix/*', 'release/*', develop]
+    paths:
+      - 'Cargo.toml'
+      - 'src/**'
+      - 'runtime/**'
+      - 'tests/**'
+      - '.github/workflows/cpp-check.yaml'
+  pull_request:
+    branches: [main, master, develop]
+    paths:
+      - 'Cargo.toml'
+      - 'src/**'
+      - 'runtime/**'
+      - 'tests/**'
+      - '.github/workflows/cpp-check.yaml'
+
+name: cpp-check
+
+jobs:
+  # `cargo test` with ATLBROKER_TEST_PREFIX, against the installed algotradelib that setup-atl pulls (GCC on Linux,
+  # Apple Clang on macOS, MSVC on Windows).
+  cpp:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            sanitize: '1'
+          - os: macos-latest
+            sanitize: '1'
+          # MSVC has AddressSanitizer but no UndefinedBehaviorSanitizer.
+          - os: windows-latest
+            sanitize: '0'
+    runs-on: ${{ matrix.os }}
+    env:
+      ATLBROKER_TEST_SANITIZE: ${{ matrix.sanitize }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+
+      - id: atl
+        uses: algotradelib/.github/actions/setup-atl@main
+
+      # OpenSSL is not in the package; Linux and Windows runners have it, Homebrew's is keg-only.
+      - name: OpenSSL (macOS)
+        if: runner.os == 'macOS'
+        run: echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+
+      # Catch2 is not in the package either: built here with the runner's compiler and runtime library.
+      - name: Catch2 source
+        shell: bash
+        run: git clone --depth 1 --branch v3.8.1 https://github.com/catchorg/Catch2.git "$RUNNER_TEMP/catch2-src"
+
+      - uses: threeal/cmake-action@v2.1.0
+        with:
+          source-dir: ${{ runner.temp }}/catch2-src
+          build-dir: ${{ runner.temp }}/catch2-build
+          options: |
+            CMAKE_BUILD_TYPE=Release
+            BUILD_TESTING=OFF
+            CMAKE_CXX_STANDARD=17
+            "CMAKE_INSTALL_PREFIX=${{ runner.temp }}/catch2"
+          build-args: --config Release
+
+      - name: Catch2 install
+        shell: bash
+        run: |
+          cmake --install "$RUNNER_TEMP/catch2-build" --config Release
+          if [ "$RUNNER_OS" = Windows ]; then sep=';'; prefix="$(cygpath -m "$RUNNER_TEMP/catch2")"; else sep=':'; prefix="$RUNNER_TEMP/catch2"; fi
+          echo "CMAKE_PREFIX_PATH=$prefix$sep$CMAKE_PREFIX_PATH" >> "$GITHUB_ENV"
+
+      - name: C++ tests
+        shell: bash
+        env:
+          ATLBROKER_TEST_PREFIX: ${{ steps.atl.outputs.path }}
+        run: cargo test --locked --test cpp -- --nocapture
