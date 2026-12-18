@@ -10,7 +10,8 @@ use crate::diag::{Code, Diag, Span};
 pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Diag>) {
     let mut err =
         |code: Code, message: String, span: Span, label: &str| diags.push(Diag::new(code, message, span, label));
-    let mut seen = vec![];
+    // The tables used, each with the kinds of words it was checked for.
+    let mut seen: Vec<(String, &str)> = vec![];
     let section = |name: &str| format!("[{prefix}{name}]");
     for h in &spec.headers {
         for case in &h.value.cases {
@@ -69,7 +70,7 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
         }
     }
     for t in &spec.values {
-        if !seen.contains(&t.field) {
+        if !seen.iter().any(|(f, _)| *f == t.field) {
             err(
                 Code::UnknownName,
                 format!(
@@ -211,7 +212,7 @@ fn environment(spec: &Spec, env: Option<&'static str>, span: Span, err: &mut Err
 }
 
 /// The words a call must read, and the parts of the order reference where one is made.
-fn words(spec: &Spec, call: &Call, seen: &mut Vec<String>, err: &mut Err) {
+fn words(spec: &Spec, call: &Call, seen: &mut Vec<(String, &'static str)>, err: &mut Err) {
     let read = |w: &str| call.response.iter().any(|m| m.word == w);
     for any in required(call.op) {
         if !any.iter().any(|w| read(w)) {
@@ -486,7 +487,7 @@ fn bindings(spec: &Spec, call: &Call, err: &mut Err) {
 
 /// The tables a call sends through hold words of their kind; side, order type and time in force go through one table
 /// each, so the orders a call accepts are clear.
-fn tables(spec: &Spec, call: &Call, seen: &mut Vec<String>, err: &mut Err) {
+fn tables(spec: &Spec, call: &Call, seen: &mut Vec<(String, &'static str)>, err: &mut Err) {
     let kinds = [
         Name::Side,
         Name::OrderType,
@@ -535,15 +536,15 @@ fn tables(spec: &Spec, call: &Call, seen: &mut Vec<String>, err: &mut Err) {
     }
 }
 
-/// The words of `field`'s value table, if it has one, are words of `kind`.
-fn table_words(spec: &Spec, field: &str, kind: &str, seen: &mut Vec<String>, err: &mut Err) {
+/// The words of `field`'s value table, if it has one, are words of `kind`, at each use of another kind.
+fn table_words(spec: &Spec, field: &str, kind: &'static str, seen: &mut Vec<(String, &'static str)>, err: &mut Err) {
     let Some(table) = spec.values.iter().find(|t| t.field == field) else {
         return;
     };
-    if seen.iter().any(|s| s == field) {
+    if seen.iter().any(|(f, k)| f == field && *k == kind) {
         return;
     }
-    seen.push(field.to_string());
+    seen.push((field.to_string(), kind));
     let words = kind_words(kind);
     for (code, word, span) in &table.entries {
         if !words.contains(&word.as_str()) {
@@ -722,5 +723,32 @@ mod tests {
             "ord_type = \"{order_type}\", kind = \"{order_type}\"",
         );
         assert_eq!(codes(&text), [Code::TwoTables]);
+    }
+
+    #[test]
+    fn a_path_and_a_body_send_the_same_words_in_their_own_codes() {
+        let text = sample_with(
+            "path = \"/v1/orders\"\nheaders",
+            "path = \"/v1/orders/{kind}\"\nheaders",
+        )
+        .replace(
+            "ord_type = \"{order_type}\", ",
+            "ord_type = \"{order_type}\", kind = \"{order_type}\", ",
+        )
+        .replace(
+            "[values]\n",
+            "[values]\nkind = { \"00\" = \"limit\", \"01\" = \"market\" }\n",
+        );
+        assert!(codes(&text).is_empty());
+        let text = text.replace(", \"01\" = \"market\" }", " }");
+        assert_eq!(codes(&text), [Code::TwoTables]);
+    }
+
+    #[test]
+    fn a_table_is_checked_at_each_use() {
+        let text = sample_with("unit = \"{interval}\"", "wire = \"{interval}\"")
+            .replace("unit = { \"1\"", "wire = { \"1\"")
+            .replace("ord_type = \"{order_type}\", ", "wire = \"{order_type}\", ");
+        assert_eq!(codes(&text), [Code::UnknownWord, Code::UnknownWord]);
     }
 }
