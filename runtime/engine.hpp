@@ -303,6 +303,8 @@ struct Call {
     bool absent_{false};
   };
   std::vector<Echo> echo_;
+  /** @brief Buying power: the currencies it is priced in; the market's alone when empty. */
+  std::vector<std::string> currencies_;
   std::string incomplete_;
   /** @brief Holdings: `sellable` covers the whole holding. */
   bool whole_holding_{false};
@@ -1243,7 +1245,8 @@ public:
       out.instrument_ = id;
       out.last_price_ = required(call, reply.root(), "price");
       out.volume_ = number(call, reply.root(), "volume");
-      out.currency_ = atl::Currency(spec_->currency_);
+      out.currency_ =
+        atl::Currency(find_word(call, "currency") ? required_text(call, reply.root(), "currency") : spec_->currency_);
       out.exchange_time_ = when(call, reply.root());
       out.received_at_ = now_();
       return out;
@@ -1276,11 +1279,21 @@ public:
       const auto wanted = static_cast<std::size_t>(std::max(query.count_, 0));
       const auto length = atl::bar_interval_length(query.interval_).value_or(std::chrono::hours(24));
       std::optional<std::chrono::system_clock::time_point> older;
+      std::optional<std::string> currency;
       listing(call, values, [&](const json::value& row) {
         if (call.skip_ && row_holds(*call.skip_, row)) {
           return false;
         }
         same_symbol(call, &row, query.instrument_.symbol_);
+        if (find_word(call, "currency") != nullptr) {
+          // A series has one currency: its first row's.
+          const auto stated = required_text(call, &row, "currency");
+          if (!currency) {
+            currency = stated;
+          } else if (*currency != stated) {
+            throw std::runtime_error("the bars change currency within one series");
+          }
+        }
         atl::Bar bar;
         const auto at = when(call, &row);
         if (!at) {
@@ -1322,6 +1335,9 @@ public:
       );
       if (out.bars_.size() > wanted) {
         out.bars_.erase(out.bars_.begin(), out.bars_.end() - static_cast<std::ptrdiff_t>(wanted));
+      }
+      if (currency) {
+        out.currency_ = atl::Currency(*currency);
       }
       out.received_at_ = now_();
       return out;
@@ -1385,15 +1401,16 @@ public:
       }
       const auto& call = chosen(*spec_->buying_power_, {});
       const bool stated = find_word(call, "currency") != nullptr;
-      if (!stated && currency.str() != spec_->currency_) {
-        refuse("unsupported_currency", spec_->name_ + " gives buying power in " + spec_->currency_ + " only");
+      const auto priced = call.currencies_.empty() ? std::vector<std::string>{spec_->currency_} : call.currencies_;
+      if (std::find(priced.begin(), priced.end(), currency.str()) == priced.end()) {
+        refuse("unsupported_currency", spec_->name_ + " does not give buying power in " + currency.str());
       }
       Values values;
       values.text_[Name::CURRENCY] = currency.str();
       const auto http = read(call, values, {});
       const Reply reply(http);
       try {
-        const auto in = stated ? required_text(call, reply.root(), "currency") : spec_->currency_;
+        const auto in = stated ? required_text(call, reply.root(), "currency") : currency.str();
         return atl::BuyingPower{atl::Money{required(call, reply.root(), "cash"), atl::Currency(in)}, now_()};
       } catch (const Unmatched&) {
         if (call.no_match_ != NoMatch::ZERO) {

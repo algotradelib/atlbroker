@@ -33,6 +33,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `response` | what the reply's fields mean ([Replies](replies.md)) |
 | `ok` | the replies that are a success, in place of `[response]`'s; for cancel, `body = "empty"` takes a reply with no body and `body = "any"` any reply |
 | `refused` | place and cancel: the replies that prove a refusal |
+| `currencies` | buying power: the currencies it is priced in, `[market]`'s alone without it |
 | `unknown` | place and cancel: replies whose outcome is unknown, before any refusal ([Refusals](replies.md#refusals)) |
 | `echo` | place and cancel: reply paths and the request fields they repeat, `{ origQty = "quantity" }`; a field not sent is not compared, and with `"FIELD or absent"` the reply must then lack it; a reply that differs, as text or as a number, leaves the outcome unknown |
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |

@@ -120,9 +120,10 @@ pub fn words(op: Option<Op>) -> &'static [Word] {
     ];
     match op {
         None => &["token", "expires_in", "expires_at"],
-        Some(Op::Quote) => &["symbol", "price", "volume", "date", "time"],
+        Some(Op::Quote) => &["symbol", "price", "volume", "date", "time", "currency"],
         Some(Op::Bars) => &[
             "symbol",
+            "currency",
             "date",
             "time",
             "open",
@@ -466,7 +467,7 @@ impl Reader<'_> {
 
 impl Reader<'_> {
     /// A word, or a list of words.
-    fn words_of(&mut self, node: &Node, what: &str) -> Vec<(String, Span)> {
+    pub(super) fn words_of(&mut self, node: &Node, what: &str) -> Vec<(String, Span)> {
         let items: Vec<&Node> = match &node.kind {
             Kind::Array(items) => items.iter().collect(),
             _ => vec![node],

@@ -205,12 +205,17 @@ fn generated_headers() {
     strict = edit(
         &strict,
         "o = \"open unless m=Y\"",
-        "o = \"open unsigned optional\", s = \"symbol required\"",
+        "o = \"open unsigned optional\", s = \"symbol required\", cur = \"currency\"",
     );
     strict = edit(
         &strict,
         "last = \"price unsigned\"",
-        "last = \"price unsigned unless 0\"",
+        "last = \"price unsigned unless 0\", cur = \"currency\"",
+    );
+    strict = edit(
+        &strict,
+        "no_match = \"zero\"\n",
+        "no_match = \"zero\"\ncurrencies = [\"USD\", \"KRW\"]\n",
     );
     strict = edit(
         &strict,

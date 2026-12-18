@@ -115,6 +115,8 @@ pub struct Call {
     pub unsigned: bool,
     /// Place and cancel: replies whose outcome is unknown, never a refusal.
     pub unknown: Vec<Pred>,
+    /// Buying power: the currencies it is priced in; `[market]`'s alone when empty.
+    pub currencies: Vec<String>,
     /// Place and cancel: reply paths and the request fields they repeat, with `or absent`.
     pub echo: Vec<(String, String, bool, Span)>,
 }
@@ -187,6 +189,9 @@ impl Reader<'_> {
         if matches!(op, Some(Op::Quote | Op::Instrument | Op::BuyingPower)) {
             known.push("no_match");
         }
+        if op == Some(Op::BuyingPower) {
+            known.push("currencies");
+        }
         if op == Some(Op::Bars) {
             known.extend(["stamp", "in_progress", "adjusted", "order", "skip"]);
         }
@@ -230,6 +235,7 @@ impl Reader<'_> {
             unsigned: false,
             unknown: vec![],
             echo: vec![],
+            currencies: vec![],
         };
         for case in &cases {
             let mut merged: Vec<Entry> = rest
@@ -364,6 +370,20 @@ impl Reader<'_> {
                             "here",
                         ),
                         None => {}
+                    }
+                }
+                "currencies" => {
+                    for (code, span) in self.words_of(&e.value, &what) {
+                        if code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()) {
+                            call.currencies.push(code);
+                        } else {
+                            self.error(
+                                Code::BadValue,
+                                format!("`{code}` is not a currency code such as USD"),
+                                span,
+                                "here",
+                            );
+                        }
                     }
                 }
                 "sellable" => match self.str_of(&e.value, &what) {

@@ -310,6 +310,9 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     for p in &c.unknown {
         o.line(&format!("{at}.unknown_.push_back({});", pred(spec, p)));
     }
+    for code in &c.currencies {
+        o.line(&format!("{at}.currencies_.push_back({});", lit(code)));
+    }
     for (path, field, absent, _) in &c.echo {
         o.line(&format!(
             "{at}.echo_.push_back({{{}, {}, {absent}}});",

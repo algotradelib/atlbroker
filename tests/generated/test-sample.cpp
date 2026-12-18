@@ -1310,7 +1310,7 @@ TEST_CASE("a host with a budget paces its requests", "[forms]") {
   auto client = connect<Strict>(script, settings);
   const auto start = std::chrono::steady_clock::now();
   for (int index = 0; index < 3; ++index) {
-    script->add(200, R"({"data":[{"code":"XAAPL","last":"1"}]})");
+    script->add(200, R"({"data":[{"code":"XAAPL","last":"1","cur":"USD"}]})");
     REQUIRE(client->quote(us("AAPL")));
   }
   CHECK(std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(90));
@@ -1340,8 +1340,8 @@ TEST_CASE("number forms stack and a word may be optional or required", "[forms]"
   strict::Config settings;
   settings.login_.key_ = "K";
   auto client = connect<Strict>(script, settings);
-  script->add(200, R"({"data":[{"code":"XAAPL","last":"-0"}]})");
-  script->add(200, R"({"data":[{"code":"XAAPL","last":"-101.5"}]})");
+  script->add(200, R"({"data":[{"code":"XAAPL","last":"-0","cur":"USD"}]})");
+  script->add(200, R"({"data":[{"code":"XAAPL","last":"-101.5","cur":"USD"}]})");
   const auto zero = client->quote(us("AAPL"));
   CHECK(!zero);
   const auto quote = client->quote(us("AAPL"));
@@ -1352,7 +1352,7 @@ TEST_CASE("number forms stack and a word may be optional or required", "[forms]"
       .count();
   const auto bar = [&](const char* symbol, const char* open) {
     return std::string(R"({"t":)") + std::to_string(at) + R"(,"s":)" + symbol + open +
-      R"("h":"2","l":"1","c":"2","v":"5"})";
+      R"("h":"2","l":"1","c":"2","v":"5","cur":"USD"})";
   };
   script->add(200, R"({"rows":[)" + bar(R"("AAPL")", R"(,"o":"-1.5",)") + "]}");
   script->add(200, R"({"rows":[)" + bar(R"("AAPL")", ",") + "]}");
@@ -1365,4 +1365,34 @@ TEST_CASE("number forms stack and a word may be optional or required", "[forms]"
   REQUIRE(no_open);
   CHECK(!no_open.value().bars_[0].open_);
   CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
+}
+
+TEST_CASE("a quote and a series read their currency and buying power is priced in the listed ones", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  script->add(200, R"({"data":[{"code":"XAAPL","last":"1","cur":"KRW"}]})");
+  const auto quote = client->quote(us("AAPL"));
+  REQUIRE(quote);
+  CHECK(quote.value().currency_ == atl::Currency::krw());
+  const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(script->now_.time_since_epoch()).count();
+  const auto row = [&](int minutes, const char* currency) {
+    return R"({"t":)" + std::to_string(at - minutes * 60000) +
+      R"(,"s":"AAPL","o":"1","h":"2","l":"1","c":"2","v":"5","cur":")" + currency + R"("})";
+  };
+  script->add(200, R"({"rows":[)" + row(10, "KRW") + "," + row(11, "KRW") + "]}");
+  script->add(200, R"({"rows":[)" + row(10, "KRW") + "," + row(11, "USD") + "]}");
+  const auto series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2));
+  REQUIRE(series);
+  CHECK(series.value().currency_ == atl::Currency::krw());
+  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2)));
+  script->add(200, R"({"balances":[{"asset":"KRW","free":"5"}]})");
+  const auto won = client->buying_power(atl::Currency::krw());
+  REQUIRE(won);
+  CHECK(won.value().cash_.currency_ == atl::Currency::krw());
+  const auto euro = client->buying_power(atl::Currency("EUR"));
+  REQUIRE(!euro);
+  CHECK(euro.error().broker_code_ == "unsupported_currency");
+  CHECK(script->sent_.size() == 4);
 }

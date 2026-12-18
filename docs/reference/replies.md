@@ -79,8 +79,8 @@ A number is read exactly as written, with its exponent if it has one, and never 
 | Section | Words (required in bold) |
 | --- | --- |
 | `[token]` | **token**, expires_in, expires_at (read first where the reply has both) |
-| `[quote]` | symbol, **price**, volume, date, time |
-| `[bars]` | symbol, **date** or **time**, **open**, **high**, **low**, **close**, **volume**, traded_value |
+| `[quote]` | symbol, **price**, volume, date, time, currency |
+| `[bars]` | symbol, currency, **date** or **time**, **open**, **high**, **low**, **close**, **volume**, traded_value |
 | `[holdings]` | **symbol**, name, **quantity**, sellable, average_price, last_price, market_value, profit_loss |
 | `[instrument]` | symbol, name, lot, tick |
 | `[buying_power]` | **cash**, currency |
@@ -88,7 +88,9 @@ A number is read exactly as written, with its exponent if it has one, and never 
 | `[cancel]` | order_id, branch, symbol, time |
 | `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, filled, remaining, average_price, ordered_at, date, time |
 
-Buying power is in the currency its reply states where it reads `currency`, a reply without it failing; otherwise it is in `[market]`'s currency, and any other is refused before sending.
+Buying power is asked for in `[market]`'s currency, or in those its `currencies` lists, `["KRW", "USD"]`; any other is refused before sending.
+It is in the currency its reply states where it reads `currency`, a reply without it failing, and otherwise in the one asked for.
+A quote that reads `currency` is in the one it states; a series of bars is in its first row's, and a later row in another fails the read; without the word, both are in `[market]`'s.
 
 The two listings also read every part of the order's reference, and so does `[place]`, but for `symbol` where it sends `{symbol}`.
 
