@@ -1,5 +1,5 @@
-# The C++ side: every generated header compiled with warnings as errors, and the sample's rules run, against the
-# installed algotradelib, on each platform's compiler.
+# The C++ side: every generated header compiled with warnings as errors (MSVC: warnings only), and the sample's rules
+# run, against the installed algotradelib, on each platform's compiler.
 on:
   workflow_dispatch:
   push:
