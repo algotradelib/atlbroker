@@ -45,15 +45,44 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `adjusted` | bars: `false` where the broker never adjusts them, whatever is asked |
 | `order` | bars: `newest first`, or the read fails, each row checked before any is dropped |
 | `skip` | bars, holdings and the two listings: rows left out, by their fields, as `{ date = "" }`; skipped rows still count toward a full page |
-| `keep` | the same calls: the only rows read, by their fields, as `{ asset_class = "us_equity" }` |
+| `keep` | the same calls: the only rows read, by their fields, as `{ asset_class = "us_equity" }`; in `skip` and `keep`, `symbol = "valid"` holds where the row's symbol word has `[market]`'s `symbol` shape |
 | `unique` | the same calls: a word no two rows may share, as `"symbol"`; a repeat fails the read |
 | `rows` | the same calls: `"optional"`, a reply without its rows is an empty page |
 | `status` | the two listings: rules for a listed order's status, the first that holds giving it, as `[{ cncl_yn = "Y", is = "canceled" }, { compare = "filled > 0", is = "partially filled" }, { read = "acpt_tp" }]`; a rule's row conditions and its `compare`, of number words or 0 with `=`, `<` or `>`, must all hold; `is` is the status, and `read` the word a field's table gives it, a code the table lacks going on to the next rule; no rule holding is unknown |
 | `max_count` | bars: the most a query asks for without paging through; more is refused before sending |
 | `max_days` | order history: the most dates one request covers; a longer range is refused before sending, and with one date a time alone is dated by it |
 | `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished |
+| `decimals` | place: the most decimals of `quantity` and `price`, as `{ quantity = 8 }` |
+| `on_tick` | place: `true`, a price off `[market]`'s `price_rule` is refused |
+| `total` | place: the least and most price times quantity, `["5000", "1000000000"]` |
+| `refuse` | place: orders refused, each a list of words they hold (side, order type, time in force, venue), as `["market buy", "market day NXT"]`; it may differ by environment |
+| `before` | place: reads made before placing ([Reads before placing](#reads-before-placing)) |
 
 A `json` body is an object of strings, in the order of `request`; a `query` or `form` body is percent-encoded.
+
+## Reads before placing
+
+A placement may read first, as `[place.before.NAME]`, each a read call with these keys besides its own:
+
+```toml
+[place.before.position]
+method = "GET"
+side = "sell"
+path = "/v2/positions/{symbol}"
+request = { symbol = "{symbol}" }
+missing = "no_position"
+require = { symbol = "{symbol}", side = "long", qty_available = ">= {quantity}" }
+```
+
+| Key | Value |
+| --- | --- |
+| `side` | made for this side only |
+| `missing` | a 404 is this refusal |
+| `require` | reply paths and the texts they may hold, `true` or `false`, `"{symbol}"`, or `">= {quantity}"`, a number not below the quantity |
+| `as` | `"cancelled"`: a failed require is `CANCELLED`, an order a runner may offer again |
+
+The reads go in order, after the order's own checks and before it is sent.
+A read that fails, or a reply that does not hold, refuses the order unsent; a failed require is named `NAME_refused`.
 
 A listing the broker cannot answer completely holds `incomplete` and no other key: it makes no call, and is always reported incomplete.
 
@@ -160,6 +189,7 @@ A placement accepts only the order types, times in force and sides its tables ma
 A placement that sends no `{order_type}` takes limit orders only, and one that sends no `{time_in_force}` takes day orders only.
 A side, order type or time in force whose field the request leaves out, as `"{time_in_force}{option.memo?}"` does without a memo, is refused.
 A side is stated by `{side}` or by a path or field that differs by side, and counts only where the request sends it.
+A quantity not above zero, a limit price not above zero, a market order with a price, an order venue where the placement never sends `{venue}`, and a bar count below one are refused too.
 Each of these is refused before anything is sent, a token request included.
 Two fields may send the same value in codes of their own, such as a path segment and a body field: their tables hold the same words, and each field sends its own code for the word.
 

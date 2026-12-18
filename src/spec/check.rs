@@ -32,7 +32,31 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
         }
     }
     let cases = spec.calls.iter().flat_map(|c| &c.cases);
-    for call in spec.token.iter().chain(&spec.calls).chain(cases) {
+    let before = spec.calls.iter().flat_map(|c| c.before.iter().map(|b| &b.call));
+    for call in spec.token.iter().chain(&spec.calls).chain(cases).chain(before) {
+        if let Some(span) = call.checks.on_tick
+            && spec.market.price_rule.is_none()
+        {
+            err(
+                Code::MissingKey,
+                "`on_tick` checks the price on [market] price_rule, which the spec does not give".into(),
+                span,
+                "here",
+            );
+        }
+        let valid = call.skip.iter().chain(&call.keep).flat_map(|p| &p.conds).find(|c| {
+            c.key == "symbol" && matches!(c.lits.as_slice(), [(None, super::outcomes::Lit::Is(k))] if k == "symbol")
+        });
+        if let Some(c) = valid
+            && spec.market.symbol.is_none()
+        {
+            err(
+                Code::MissingKey,
+                "`symbol = \"valid\"` checks a row's symbol on [market] symbol, which the spec does not give".into(),
+                c.span,
+                "here",
+            );
+        }
         if call.incomplete.is_some() {
             continue;
         }
@@ -121,7 +145,10 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
             }
         }
         paths(spec, call, &mut err);
-        words(spec, call, &mut seen, &mut err);
+        // A read before placing reads no operation's words.
+        if !call.section.contains(".before.") {
+            words(spec, call, &mut seen, &mut err);
+        }
         tables(spec, call, &mut seen, &mut err);
         if call.op.is_some_and(Op::is_order) {
             bindings(spec, call, &mut err);

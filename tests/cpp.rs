@@ -260,7 +260,42 @@ fn generated_headers() {
         "[paging.back]\n",
         "[paging.pages]\nrequest = { page = { first = \"1\", next = \"+1\" } }\npage_size = 6\n\n[paging.back]\n",
     );
+    strict = edit(
+        &strict,
+        "intervals = [\"1m\", \"1d\"]\n",
+        "intervals = [\"1m\", \"1d\"]\nsymbol = { characters = \"A-Z-\", length = [1, 8] }\nlot = \"1\"\nprice_rule = \"us equity\"\n",
+    );
+    strict = edit(
+        &strict,
+        "key = {}\n",
+        "key = {}\npin = { optional = true, digits = 4 }\n",
+    );
+    strict = edit(
+        &strict,
+        "confirm = \"{confirm_high_value?}\" }",
+        "confirm = \"{confirm_high_value?}\", pin = \"{login.pin?}\" }",
+    );
+    strict = edit(
+        &strict,
+        "unknown = { code = [\"U1\"] }\n",
+        "unknown = { code = [\"U1\"] }\ndecimals = { quantity = 0 }\non_tick = true\ntotal = [\"10\", \"100000\"]\nrefuse = { real = [\"market buy\", \"NXT\"] }\n",
+    );
+    strict = edit(
+        &strict,
+        "unique = \"symbol\"\n",
+        "unique = \"symbol\"\nkeep = { symbol = \"valid\" }\n",
+    );
     generate(&out, "strict", &strict, &[]);
+    // Reads before placing.
+    let mut ahead = edit(&forms, "name = \"forms\"", "name = \"ahead\"");
+    ahead = edit(
+        &ahead,
+        "[cancel]\n",
+        "[place.before.asset]\nmethod = \"GET\"\npath = \"/assets/{code}\"\nrequest = { code = \"{symbol}\" }\nmissing = \"instrument_not_listed\"\nrequire = { symbol = \"{symbol}\", tradable = true, exchange = [\"NYSE\", \"NASDAQ\"] }\n\n\
+         [place.before.position]\nmethod = \"GET\"\nside = \"sell\"\npath = \"/positions/{code}\"\nrequest = { code = \"{symbol}\" }\nmissing = \"no_position\"\nrequire = { side = \"long\", qty = \">= {quantity}\" }\n\n\
+         [place.before.clock]\nmethod = \"GET\"\npath = \"/clock\"\nrequest = { markets = \"XNYS\" }\nrequire = { \"clocks[market.mic=XNYS].phase\" = \"core\" }\nas = \"cancelled\"\n\n[cancel]\n",
+    );
+    generate(&out, "ahead", &ahead, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),
         "buying_power",

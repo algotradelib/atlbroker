@@ -2,8 +2,8 @@
 
 use super::{Out, lit};
 use crate::spec::{
-    Absent, Body, Call, Cond, Edge, Field, Form, Format, Lit, Method, Name, Op, PathPiece, Piece, Pred, Spec, Template,
-    Varied,
+    Absent, Body, Call, Cond, Edge, Field, Form, Format, Lit, Method, Name, Op, PathPiece, Piece, Pred, PriceRule,
+    Spec, Template, Varied,
 };
 
 pub(super) fn spec(o: &mut Out, spec: &Spec) {
@@ -21,6 +21,36 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
     };
     o.line(&format!("s.venue_ = atl::Venue::{venue};"));
     o.line(&format!("s.currency_ = {};", lit(&m.currency)));
+    if let Some(shape) = &m.symbol {
+        o.line(&format!(
+            "s.symbol_ = engine::Shape{{{}, {}, {}, {}, {}}};",
+            lit(&shape.prefix),
+            lit(&shape.suffix),
+            lit(&shape.characters),
+            shape.low,
+            shape.high
+        ));
+    }
+    if let Some(lot) = &m.lot {
+        o.line(&format!("s.lot_ = {};", lit(lot)));
+    }
+    match &m.price_rule {
+        Some(PriceRule::Krx) => o.line("s.price_rule_ = \"krx\";"),
+        Some(PriceRule::UsEquity) => o.line("s.price_rule_ = \"us equity\";"),
+        Some(PriceRule::Bands(bands)) => {
+            let pairs: Vec<String> = bands
+                .iter()
+                .map(|(from, tick)| format!("{{{}, {}}}", lit(from), lit(tick)))
+                .collect();
+            o.line(&format!("s.bands_ = {{{}}};", pairs.join(", ")));
+        }
+        None => {}
+    }
+    for f in &spec.login {
+        if let Some(n) = f.digits {
+            o.line(&format!("s.digits_[{}] = {n};", lit(&f.name)));
+        }
+    }
     let offset = crate::spec::minutes(&m.utc_offset, true).unwrap_or(0);
     o.line(&format!("s.utc_offset_ = std::chrono::minutes({offset});"));
     if let Some(zone) = &m.time_zone {
@@ -120,6 +150,7 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
             call(o, spec, c, "(*s.buying_power_)");
         } else {
             call(o, spec, c, &format!("s.{}_", op.name()));
+            befores(o, spec, c);
         }
     }
     o.line("return s;");
@@ -365,6 +396,56 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
             lit(path),
             lit(field)
         ));
+    }
+    let k = &c.checks;
+    if let Some(n) = k.quantity_decimals {
+        o.line(&format!("{at}.quantity_decimals_ = {n};"));
+    }
+    if let Some(n) = k.price_decimals {
+        o.line(&format!("{at}.price_decimals_ = {n};"));
+    }
+    if k.on_tick.is_some() {
+        o.line(&format!("{at}.on_tick_ = true;"));
+    }
+    if let Some((least, most)) = &k.total {
+        o.line(&format!("{at}.least_total_ = {};", lit(least)));
+        o.line(&format!("{at}.most_total_ = {};", lit(most)));
+    }
+    for (env, words) in &k.refuse {
+        let words: Vec<String> = words.iter().map(|w| lit(w)).collect();
+        o.line(&format!(
+            "{at}.refuse_.push_back({{{}, \"\", {{{}}}, \"\"}});",
+            lit(env.unwrap_or("")),
+            words.join(", ")
+        ));
+    }
+}
+
+/// The reads before placing, into the spec.
+fn befores(o: &mut Out, spec: &Spec, place: &Call) {
+    for (index, b) in place.before.iter().enumerate() {
+        o.line("s.before_.emplace_back();");
+        let to = format!("s.before_[{index}]");
+        o.line(&format!("{to}.name_ = {};", lit(&b.name)));
+        call(o, spec, &b.call, &format!("{to}.call_"));
+        o.line(&format!("{to}.call_.name_ = {};", lit(&b.name)));
+        if let Some(side) = b.side {
+            o.line(&format!("{to}.side_ = {};", lit(side)));
+        }
+        if let Some(missing) = &b.missing {
+            o.line(&format!("{to}.missing_ = {};", lit(missing)));
+        }
+        for (path, texts, at_least) in &b.require {
+            let texts: Vec<String> = texts.iter().map(|t| lit(t)).collect();
+            o.line(&format!(
+                "{to}.require_.push_back({{{}, {{{}}}, {at_least}}});",
+                lit(path),
+                texts.join(", ")
+            ));
+        }
+        if b.cancelled {
+            o.line(&format!("{to}.cancelled_ = true;"));
+        }
     }
 }
 

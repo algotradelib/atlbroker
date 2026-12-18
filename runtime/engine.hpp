@@ -358,6 +358,34 @@ struct Call {
   std::vector<StatusRule> status_;
   /** @brief A public call, never signed. */
   bool unsigned_{false};
+  /** @brief Place: the most decimals of the quantity and of the price, -1 for any; the price on the price rule. */
+  int quantity_decimals_{-1};
+  int price_decimals_{-1};
+  bool on_tick_{false};
+  /** @brief Place: the least and the most price times quantity; empty for no limit. */
+  std::string least_total_;
+  std::string most_total_;
+  /** @brief Place: an order holding every word of one entry (side, type, time in force, venue) is refused. */
+  Varied<std::vector<std::string>> refuse_;
+};
+
+/** @brief A read made before an order is placed; the order is sent only where it succeeds and its reply holds. */
+struct Before {
+  std::string name_;
+  Call call_;
+  /** @brief Made for this side only; empty for both. */
+  std::string side_;
+  /** @brief The refusal a 404 is. */
+  std::string missing_;
+  /** @brief A reply path and its texts, or `{symbol}`, or with `at_least_` a number not below the quantity. */
+  struct Require {
+    std::string path_;
+    std::vector<std::string> texts_;
+    bool at_least_{false};
+  };
+  std::vector<Require> require_;
+  /** @brief A failed require is `CANCELLED`: the order may be offered again. */
+  bool cancelled_{false};
 };
 
 /** @brief How calls are signed: Ed25519 over the query, or a JWT (HS512) with a hash of the fields. */
@@ -388,11 +416,27 @@ struct Table {
   bool contains_{false};
 };
 
+/** @brief A symbol: its prefix and suffix, and between them `low_` to `high_` of `characters_`. */
+struct Shape {
+  std::string prefix_;
+  std::string suffix_;
+  std::string characters_;
+  std::size_t low_{1};
+  std::size_t high_{64};
+};
+
 struct Spec {
   std::string name_;
   atl::Country country_{atl::Country::US};
   atl::Venue venue_{atl::Venue::UNSPECIFIED};
   std::string currency_;
+  std::optional<Shape> symbol_;
+  /** @brief What an instrument reply does not state: its lot, and its price rule, `krx`, `us equity` or bands. */
+  std::string lot_;
+  std::string price_rule_;
+  std::vector<std::pair<std::string, std::string>> bands_;
+  /** @brief Login fields of a fixed number of digits. */
+  std::map<std::string, std::size_t> digits_;
   std::chrono::minutes utc_offset_{0};
   /** @brief `America/New_York` for its daylight time; otherwise `utc_offset_` holds all year. */
   std::string time_zone_;
@@ -426,6 +470,7 @@ struct Spec {
   Call cancel_;
   Call working_orders_;
   Call order_history_;
+  std::vector<Before> before_;
 };
 
 /** @brief The login's values and the options', each as text; none when not given. */
@@ -859,7 +904,10 @@ inline Found find(const json::value* root, std::string_view path, const json::va
     const json::value* chosen = nullptr;
     int matches = 0;
     for (const auto& row : at->as_array()) {
-      const auto* field = row.is_object() ? row.as_object().if_contains(name) : nullptr;
+      const json::value* field = nullptr;
+      if (row.is_object()) {
+        find(&row, name, field);
+      }
       if (wanted && field != nullptr && text_of(*field) == wanted && (chosen == nullptr || last)) {
         chosen = &row;
       }
@@ -1278,6 +1326,7 @@ public:
 
   atl::Result<atl::QuoteSnapshot> quote(const atl::InstrumentId& id) {
     return attempt<atl::QuoteSnapshot>([&] {
+      admit(id, false);
       Values values;
       values.text_[Name::SYMBOL] = id.symbol_;
       const auto& call = chosen(spec_->quote_, values);
@@ -1304,6 +1353,10 @@ public:
           "unsupported_interval",
           spec_->name_ + " gives no " + std::string(atl::bar_interval_name(query.interval_)) + " bars"
         );
+      }
+      admit(query.instrument_, false);
+      if (query.count_ < 1) {
+        refuse("invalid_count", "a bar query asks for at least one bar");
       }
       Values values;
       values.text_[Name::SYMBOL] = query.instrument_.symbol_;
@@ -1421,6 +1474,7 @@ public:
 
   atl::Result<atl::Instrument> instrument(const atl::InstrumentId& id) {
     return attempt<atl::Instrument>([&] {
+      admit(id, false);
       Values values;
       values.text_[Name::SYMBOL] = id.symbol_;
       const auto& call = chosen(spec_->instrument_, {});
@@ -1432,10 +1486,15 @@ public:
       out.name_ = text(call, reply.root(), "name").value_or(id.symbol_);
       out.currency_ = atl::Currency(spec_->currency_);
       out.lot_size_ = number(call, reply.root(), "lot");
+      if (!out.lot_size_ && !spec_->lot_.empty()) {
+        out.lot_size_ = atl::Decimal64::parse(spec_->lot_);
+      }
       if (const auto tick = number(call, reply.root(), "tick")) {
         out.price_rule_.kind_ = atl::PriceRule::Kind::STATED;
         out.price_rule_.bands_.push_back({atl::Decimal64(), *tick});
         out.price_rule_.source_ = spec_->name_ + "'s instrument reply";
+      } else if (const auto rule = price_rule()) {
+        out.price_rule_ = *rule;
       }
       return out;
     });
@@ -1470,6 +1529,7 @@ public:
 
   atl::Result<std::string> place(const atl::OrderRequest& order) {
     return attempt<std::string>([&] {
+      admit(order.instrument_, true);
       Values values = order_values(order);
       const auto& call = chosen(spec_->place_, values);
       values.text_[Name::QUANTITY] = order.quantity_.str();
@@ -1477,9 +1537,21 @@ public:
         if (!order.price_) {
           refuse("missing_price", "a limit order needs its price");
         }
+        if (atl::decimal_normalized(*order.price_).coefficient() <= 0) {
+          refuse("invalid_price", "a limit price is above zero");
+        }
         values.text_[Name::PRICE] = order.price_->str();
+      } else if (order.price_) {
+        refuse("invalid_price", "a market order carries no price");
       }
       check_placement(call, order, values);
+      check_order(call, order, values);
+      build(call, values, {}, true);
+      for (const auto& before : spec_->before_) {
+        if (before.side_.empty() || before.side_ == values.side_) {
+          ahead(before, order, values);
+        }
+      }
       const auto http = write(call, values);
       const Reply reply(http);
       echoed(call, values, reply);
@@ -1591,6 +1663,52 @@ private:
     }
   }
 
+  /** Whether a symbol has the market's shape. */
+  bool well_formed(std::string_view symbol) const {
+    if (!spec_->symbol_) {
+      return true;
+    }
+    const auto& shape = *spec_->symbol_;
+    const auto ends = shape.prefix_.size() + shape.suffix_.size();
+    if (
+      symbol.size() < ends || symbol.substr(0, shape.prefix_.size()) != shape.prefix_ ||
+      symbol.substr(symbol.size() - shape.suffix_.size()) != shape.suffix_
+    ) {
+      return false;
+    }
+    const auto stem = symbol.substr(shape.prefix_.size(), symbol.size() - ends);
+    return stem.size() >= shape.low_ && stem.size() <= shape.high_ &&
+      (shape.characters_.empty() || stem.find_first_not_of(shape.characters_) == std::string_view::npos);
+  }
+
+  /** Refuses an instrument of another country or shape, and of another venue on an order or where the market names none. */
+  void admit(const atl::InstrumentId& id, bool order) const {
+    const bool venue = order || spec_->venue_ == atl::Venue::UNSPECIFIED;
+    if (id.country_ != spec_->country_ || (venue && id.venue_ != spec_->venue_) || !well_formed(id.symbol_)) {
+      refuse("instrument_unsupported", spec_->name_ + " does not take the instrument `" + id.symbol_ + "`");
+    }
+  }
+
+  /** The price rule the spec states, or none. */
+  std::optional<atl::PriceRule> price_rule() const {
+    if (spec_->price_rule_ == "krx") {
+      return atl::krx::price_rule_for(atl::SecurityType::STOCK);
+    }
+    if (spec_->price_rule_ == "us equity") {
+      return atl::us::equity_price_rule();
+    }
+    if (spec_->bands_.empty()) {
+      return std::nullopt;
+    }
+    atl::PriceRule rule;
+    rule.kind_ = atl::PriceRule::Kind::STATED;
+    rule.source_ = spec_->name_ + "'s spec";
+    for (const auto& [from, tick] : spec_->bands_) {
+      rule.bands_.push_back({atl::Decimal64::parse(from), atl::Decimal64::parse(tick)});
+    }
+    return rule;
+  }
+
   atl::InstrumentId instrument_of(std::string symbol) const {
     return atl::InstrumentId{spec_->country_, spec_->venue_, std::move(symbol)};
   }
@@ -1679,6 +1797,103 @@ private:
     }
   }
 
+  /** The quantity and price a placement states, and its words, against the spec's limits; a refusal before sending. */
+  void check_order(const Call& call, const atl::OrderRequest& order, const Values& values) const {
+    const auto quantity = atl::decimal_normalized(order.quantity_);
+    if (quantity.coefficient() <= 0 || (call.quantity_decimals_ >= 0 && quantity.scale() > call.quantity_decimals_)) {
+      refuse("invalid_quantity", spec_->name_ + " does not take the quantity " + order.quantity_.str());
+    }
+    if (order.price_) {
+      const auto price = atl::decimal_normalized(*order.price_);
+      if (call.price_decimals_ >= 0 && price.scale() > call.price_decimals_) {
+        refuse("invalid_price", spec_->name_ + " does not take the price " + order.price_->str());
+      }
+      const auto rule = call.on_tick_ ? price_rule() : std::nullopt;
+      const auto on = rule ? rule->on_tick(price) : std::nullopt;
+      if (rule && (!on || !*on)) {
+        refuse("off_tick", order.price_->str() + " is not on " + spec_->name_ + "'s price grid");
+      }
+      const auto total = atl::decimal_multiply(price, quantity);
+      if (
+        !total || (!call.least_total_.empty() && atl::decimal_less(*total, atl::Decimal64::parse(call.least_total_))) ||
+        (!call.most_total_.empty() && atl::decimal_less(atl::Decimal64::parse(call.most_total_), *total))
+      ) {
+        refuse(
+          "order_total_out_of_range",
+          spec_->name_ + " takes an order total of " + call.least_total_ + " to " + call.most_total_
+        );
+      }
+    }
+    const bool routed = std::any_of(call.request_.begin(), call.request_.end(), [](const Field& field) {
+      return std::any_of(field.value_.begin(), field.value_.end(), [](const auto& one) {
+        return std::any_of(one.value_.begin(), one.value_.end(), [](const Piece& piece) {
+          return piece.value_ && piece.name_ == Name::VENUE;
+        });
+      });
+    });
+    if (order.venue_ != atl::Venue::UNSPECIFIED && !routed) {
+      refuse("venue_unsupported", spec_->name_ + " takes no venue: leave it unspecified");
+    }
+    const std::vector<std::string> words{
+      values.side_, values.type_, word_of(order.time_in_force_), std::string(atl::venue_name(order.venue_))
+    };
+    const auto* refused = pick(call.refuse_, env_, "");
+    for (const auto& entry : refused == nullptr ? std::vector<std::string>{} : *refused) {
+      bool all = true;
+      for (std::size_t from = 0; from <= entry.size();) {
+        const auto to = std::min(entry.find(' ', from), entry.size());
+        all = all && std::count(words.begin(), words.end(), entry.substr(from, to - from)) > 0;
+        from = to + 1;
+      }
+      if (all) {
+        refuse("order_unsupported", spec_->name_ + " does not take a " + entry + " order here");
+      }
+    }
+  }
+
+  /** A read before placing: any failure is a refusal, since the order was not sent. */
+  void ahead(const Before& before, const atl::OrderRequest& order, const Values& values) {
+    std::optional<atl::network::HttpResponse> http;
+    try {
+      http = read(before.call_, values, {});
+    } catch (const Failure& failure) {
+      auto error = failure.error_;
+      if (!before.missing_.empty() && error.http_status_ == 404) {
+        refuse(before.missing_, before.name_ + ": " + spec_->name_ + " has none for " + order.instrument_.symbol_);
+      }
+      error.reached_broker_ = false;
+      error.message_ = before.name_ + " could not be read before the order, so it was not sent: " + error.message_;
+      throw Failure{std::move(error)};
+    }
+    const Reply reply(*http);
+    for (const auto& require : before.require_) {
+      const json::value* value = nullptr;
+      const auto found = find(reply.root(), require.path_, value, [&](std::string_view) {
+        return std::optional<std::string>(order.instrument_.symbol_);
+      });
+      const auto written = found == Found::VALUE ? text_of(*value) : std::nullopt;
+      bool held = false;
+      if (require.at_least_) {
+        const auto number = found == Found::VALUE ? number_of(*value) : std::nullopt;
+        held = number && !atl::decimal_less(*number, order.quantity_);
+      } else if (written) {
+        for (const auto& text : require.texts_) {
+          held = held || *written == (text == "{symbol}" ? order.instrument_.symbol_ : text);
+        }
+      }
+      if (!held) {
+        auto error = atl::adapter::local_refusal(
+          before.name_ + "_refused",
+          before.name_ + ": " + require.path_ + " does not allow the order, so it was not sent"
+        );
+        if (before.cancelled_) {
+          error.category_ = atl::ErrorCategory::CANCELLED;
+        }
+        throw Failure{std::move(error)};
+      }
+    }
+  }
+
   /** The word a value is sent as: an order type with its time in force where the table pairs them. */
   static std::string sent_word(const Table* codes, Name name, const std::string& got, const Values& values) {
     if (codes == nullptr || name != Name::ORDER_TYPE) {
@@ -1719,6 +1934,13 @@ private:
           const auto& from = piece.name_ == Name::LOGIN ? settings_.login_ : settings_.options_;
           const auto found = from.find(piece.arg_);
           got = found == from.end() ? std::nullopt : found->second;
+          const auto digits = piece.name_ == Name::LOGIN ? spec_->digits_.find(piece.arg_) : spec_->digits_.end();
+          if (
+            got && digits != spec_->digits_.end() &&
+            (got->size() != digits->second || got->find_first_not_of("0123456789") != std::string::npos)
+          ) {
+            refuse("invalid_login", "`" + piece.arg_ + "` is " + std::to_string(digits->second) + " digits");
+          }
           break;
         }
         case Name::TOKEN:
@@ -2396,12 +2618,16 @@ private:
     return call;
   }
 
-  /** Whether a row's fields hold a condition's texts. */
-  bool row_holds(const Pred& pred, const json::value& row) const {
+  /** Whether a row's fields hold a condition's texts; `is = "symbol"` where its symbol word has the market's shape. */
+  bool row_holds(const Call& call, const Pred& pred, const json::value& row) const {
     for (const auto& cond : pred) {
       const json::value* value = nullptr;
       const auto written = find(&row, cond.path_, value) == Found::VALUE ? text_of(*value) : std::nullopt;
       const bool any = std::any_of(cond.lits_.begin(), cond.lits_.end(), [&](const Lit& lit) {
+        if (lit.is_ == "symbol") {
+          const auto symbol = text(call, &row, "symbol");
+          return symbol && well_formed(*symbol);
+        }
         return (lit.env_.empty() || lit.env_ == env_) && written && *written == lit.text_;
       });
       if (!any) {
@@ -2555,7 +2781,7 @@ private:
         const auto sign = difference ? difference->coefficient() : 0;
         return difference && (one.op_ == '=' ? sign == 0 : one.op_ == '<' ? sign < 0 : sign > 0);
       });
-      if (!compared || !row_holds(rule.when_, row)) {
+      if (!compared || !row_holds(call, rule.when_, row)) {
         continue;
       }
       if (rule.read_.empty()) {
@@ -2684,7 +2910,7 @@ private:
           const auto at = when(call, &row);
           oldest = at && (!oldest || *at < *oldest) ? at : oldest;
         }
-        if ((call.skip_ && row_holds(*call.skip_, row)) || (call.keep_ && !row_holds(*call.keep_, row))) {
+        if ((call.skip_ && row_holds(call, *call.skip_, row)) || (call.keep_ && !row_holds(call, *call.keep_, row))) {
           continue;
         }
         ++taken;

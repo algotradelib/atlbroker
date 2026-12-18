@@ -131,7 +131,49 @@ pub struct Call {
     pub currencies: Vec<String>,
     /// Place and cancel: reply paths and the request fields they repeat, with `or absent`.
     pub echo: Vec<(String, String, bool, Span)>,
+    /// Place: checks before sending.
+    pub checks: Checks,
+    /// Place: reads before sending.
+    pub before: Vec<Before>,
 }
+
+/// Place: `decimals`, `on_tick`, `total` and `refuse`.
+#[derive(Clone, Debug, Default)]
+pub struct Checks {
+    pub quantity_decimals: Option<i64>,
+    pub price_decimals: Option<i64>,
+    pub on_tick: Option<Span>,
+    pub total: Option<(String, String)>,
+    pub refuse: Vec<(Option<&'static str>, Vec<String>)>,
+}
+
+/// `[place.before.NAME]`: a read made before placing, and what its reply must hold.
+#[derive(Clone, Debug)]
+pub struct Before {
+    pub name: String,
+    pub call: Call,
+    pub side: Option<&'static str>,
+    pub missing: Option<String>,
+    /// A reply path and its texts; `>= {quantity}` as `at_least`.
+    pub require: Vec<(String, Vec<String>, bool)>,
+    pub cancelled: bool,
+}
+
+/// The words an order's `refuse` entry may hold.
+pub const ORDER_WORDS: &[&str] = &[
+    "buy",
+    "sell",
+    "limit",
+    "market",
+    "day",
+    "gtc",
+    "ioc",
+    "fok",
+    "KRX",
+    "NXT",
+    "COMBINED",
+    "unspecified",
+];
 
 /// A case's interval, environment and `today`, a bound in today's market day or none.
 #[derive(Clone, Debug, Default)]
@@ -194,6 +236,9 @@ impl Reader<'_> {
         }
         if op.is_some_and(Op::is_order) {
             known.extend(["unknown", "echo"]);
+        }
+        if op == Some(Op::Place) {
+            known.extend(["decimals", "on_tick", "total", "refuse", "before"]);
         }
         if op == Some(Op::Holdings) {
             known.push("sellable");
@@ -263,6 +308,8 @@ impl Reader<'_> {
             unknown: vec![],
             echo: vec![],
             currencies: vec![],
+            checks: Checks::default(),
+            before: vec![],
         };
         for case in &cases {
             let mut merged: Vec<Entry> = rest
@@ -476,6 +523,13 @@ impl Reader<'_> {
                             "here",
                         );
                     }
+                    let mut rule = rule;
+                    // `symbol = "valid"`: the row's symbol word has [market]'s shape.
+                    for c in rule.iter_mut().flat_map(|p| &mut p.conds) {
+                        if c.key == "symbol" && matches!(c.lits.as_slice(), [(None, Lit::Text(t))] if t == "valid") {
+                            c.lits = vec![(None, Lit::Is("symbol".into()))];
+                        }
+                    }
                     if e.key == "skip" {
                         call.skip = rule;
                     } else {
@@ -504,6 +558,77 @@ impl Reader<'_> {
                         "here",
                     ),
                 },
+                "decimals" => {
+                    for d in self
+                        .table(&e.value, &format!("{}.decimals", entry.key), &["quantity", "price"])
+                        .unwrap_or_default()
+                    {
+                        match self.int_of(&d.value, &what) {
+                            Some(n) if n >= 0 && d.key == "quantity" => call.checks.quantity_decimals = Some(n),
+                            Some(n) if n >= 0 => call.checks.price_decimals = Some(n),
+                            Some(_) => {
+                                self.error(Code::BadValue, format!("{what} are at least 0"), d.value.span, "here")
+                            }
+                            None => {}
+                        }
+                    }
+                }
+                "on_tick" => match e.value.kind {
+                    Kind::Bool(true) => call.checks.on_tick = Some(e.value.span),
+                    _ => self.error(
+                        Code::BadValue,
+                        format!("{what} is true, or left out"),
+                        e.value.span,
+                        "here",
+                    ),
+                },
+                "total" => match &e.value.kind {
+                    Kind::Array(items)
+                        if items.len() == 2
+                            && items
+                                .iter()
+                                .all(|i| matches!(&i.kind, Kind::Str(t) if super::hosts::decimal(t))) =>
+                    {
+                        let texts: Vec<String> = items
+                            .iter()
+                            .filter_map(|i| match &i.kind {
+                                Kind::Str(t) => Some(t.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        call.checks.total = Some((texts[0].clone(), texts[1].clone()));
+                    }
+                    _ => self.error(
+                        Code::BadValue,
+                        format!("{what} is [least, most], two decimals as texts"),
+                        e.value.span,
+                        "here",
+                    ),
+                },
+                "refuse" => {
+                    let varied = self.varied(&e.value, &what, false, &mut |r, n| {
+                        let entries = r.words_of(n, &what);
+                        for (entry, span) in &entries {
+                            if let Some(bad) = entry.split(' ').find(|w| !ORDER_WORDS.contains(w)) {
+                                r.error(
+                                    Code::UnknownValue,
+                                    format!("`{bad}` is not a side, an order type, a time in force or a venue"),
+                                    *span,
+                                    "here",
+                                );
+                            }
+                        }
+                        Some(entries.into_iter().map(|(w, _)| w).collect::<Vec<_>>())
+                    });
+                    call.checks.refuse = varied.cases.into_iter().map(|c| (c.env, c.value)).collect();
+                }
+                "before" => {
+                    for b in self.any_table(&e.value, &what).unwrap_or_default() {
+                        if let Some(one) = self.before(b, &entry.key) {
+                            call.before.push(one);
+                        }
+                    }
+                }
                 "refused" if sided => call.refused = self.refusals(&e.value, &format!("{}.refused", entry.key)),
                 "unknown" => call.unknown = self.preds(&e.value, &what),
                 "echo" => {
@@ -550,6 +675,71 @@ impl Reader<'_> {
             _ => Body::Json,
         });
         call
+    }
+
+    /// `[place.before.NAME]`: a read call with `side`, `missing`, `require` and `as`.
+    fn before(&mut self, b: &Entry, place: &str) -> Option<Before> {
+        const OWN: &[&str] = &["side", "missing", "require", "as"];
+        let entries = self.any_table(&b.value, &format!("{place}.before.{}", b.key))?;
+        let (own, rest): (Vec<&Entry>, Vec<&Entry>) = entries.iter().partition(|e| OWN.contains(&e.key.as_str()));
+        let read = Entry {
+            key: format!("{place}.before.{}", b.key),
+            key_span: b.key_span,
+            value: Node {
+                span: b.value.span,
+                kind: Kind::Table(rest.into_iter().cloned().collect()),
+            },
+        };
+        let mut out = Before {
+            name: b.key.clone(),
+            call: self.call(&read, Some(Op::Quote)),
+            side: None,
+            missing: None,
+            require: vec![],
+            cancelled: false,
+        };
+        for e in own {
+            let what = format!("`{place}.before.{}.{}`", b.key, e.key);
+            match e.key.as_str() {
+                "side" => {
+                    let side = self.str_of(&e.value, &what);
+                    match side.and_then(|s| SIDES.iter().find(|w| **w == s)) {
+                        Some(side) => out.side = Some(side),
+                        None if side.is_some() => self.error(
+                            Code::UnknownValue,
+                            format!("{what} is buy or sell"),
+                            e.value.span,
+                            "here",
+                        ),
+                        None => {}
+                    }
+                }
+                "missing" => out.missing = self.str_of(&e.value, &what).map(String::from),
+                "as" => match self.str_of(&e.value, &what) {
+                    Some("cancelled") => out.cancelled = true,
+                    Some(_) => self.error(
+                        Code::UnknownValue,
+                        format!("{what} is \"cancelled\""),
+                        e.value.span,
+                        "here",
+                    ),
+                    None => {}
+                },
+                _ => {
+                    for r in self.any_table(&e.value, &what).unwrap_or_default() {
+                        let texts: Vec<String> = match &r.value.kind {
+                            Kind::Bool(v) => vec![v.to_string()],
+                            Kind::Int(v) => vec![v.to_string()],
+                            _ => self.words_of(&r.value, &what).into_iter().map(|(w, _)| w).collect(),
+                        };
+                        let at_least = texts.len() == 1 && texts[0] == ">= {quantity}";
+                        out.require
+                            .push((r.key.clone(), if at_least { vec![] } else { texts }, at_least));
+                    }
+                }
+            }
+        }
+        Some(out)
     }
 
     /// Headers or request fields: each a template, or templates by environment and side.

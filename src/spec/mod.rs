@@ -9,7 +9,7 @@ mod tables;
 mod template;
 
 pub use calls::{Body, Call, Case, Field, Method, PathPiece, Varied};
-pub use hosts::{Host, LoginField, Market, OptType, OptionDecl, minutes};
+pub use hosts::{Host, LoginField, Market, OptType, OptionDecl, PriceRule, Shape, minutes};
 pub use listings::{Flag, PageRequest, Paging};
 pub use outcomes::{Ack, Cond, Envelope, Lit, Pred, Refusal};
 pub use tables::{Form, Mapped, Table, Word};

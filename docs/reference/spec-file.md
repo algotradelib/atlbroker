@@ -26,9 +26,15 @@ Where the account trades, in the names pyatl's `Market` takes.
 | `utc_offset` | the fixed offset that dates the market's day, `+HH:MM` or `-HH:MM`; `+00:00` by default |
 | `time_zone` | in place of `utc_offset`: `America/New_York`, with its daylight time, `Asia/Seoul` or `UTC` |
 | `intervals` | the bars the broker gives, from `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h` and `1d`; required, with `1d` |
+| `symbol` | the symbols it takes: `prefix`, `suffix`, and between them `length = [least, most]` of `characters`, as `{ prefix = "KRW-", characters = "A-Z0-9", length = [1, 15] }` |
+| `lot` | the lot an instrument has where its reply states none, as `"1"` |
+| `price_rule` | the price grid an instrument has where its reply states no tick: `"krx"` (the KRX stock table), `"us equity"` (Rule 612), or bands of a lowest price and its tick, `[["0", "1"], ["2000", "5"]]` |
 
 `1d` is required because a run proves the market day by its daily bar.
 The market closes after it opens.
+
+Every call refuses, before sending, an instrument of another country or of another symbol shape.
+An order refuses one of another venue too, and so does every call where the market's venue is `unspecified`.
 
 ## `[login]`
 
@@ -47,6 +53,7 @@ product = { optional = true, default = "01", prompt = "Product code: " }
 | `optional` | the user may leave it out; `false` by default |
 | `default` | the text used when the user gives none |
 | `prompt` | the question a tool asks |
+| `digits` | the value is this many decimal digits, or a call sending it is refused before sending |
 
 A call sends one as `{login.NAME}`.
 

@@ -16,6 +16,35 @@ pub struct Market {
     /// `America/New_York`, `Asia/Seoul` or `UTC`, in place of `utc_offset`.
     pub time_zone: Option<String>,
     pub intervals: Vec<String>,
+    /// `symbol = { prefix, suffix, characters, length }`.
+    pub symbol: Option<Shape>,
+    /// A lot and a price rule an instrument reply does not state.
+    pub lot: Option<String>,
+    pub price_rule: Option<PriceRule>,
+}
+
+/// A symbol: its prefix and suffix, and between them `low` to `high` of `characters` (ranges spelled out).
+#[derive(Clone, Debug, Default)]
+pub struct Shape {
+    pub prefix: String,
+    pub suffix: String,
+    pub characters: String,
+    pub low: i64,
+    pub high: i64,
+}
+
+#[derive(Clone, Debug)]
+pub enum PriceRule {
+    Krx,
+    UsEquity,
+    /// Each band's lowest price and its tick.
+    Bands(Vec<(String, String)>),
+}
+
+/// Whether a text is a plain decimal, such as `0.00000001`.
+pub fn decimal(text: &str) -> bool {
+    let (whole, part) = text.split_once('.').unwrap_or((text, "0"));
+    !whole.is_empty() && !part.is_empty() && (whole.bytes().chain(part.bytes())).all(|b| b.is_ascii_digit())
 }
 
 /// The time zones a market may name, with the offset of their standard time.
@@ -38,6 +67,8 @@ pub struct LoginField {
     pub optional: bool,
     pub default: Option<String>,
     pub prompt: Option<String>,
+    /// `digits = N`: the value is N decimal digits.
+    pub digits: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +134,9 @@ impl Reader<'_> {
             "utc_offset",
             "time_zone",
             "intervals",
+            "symbol",
+            "lot",
+            "price_rule",
         ];
         let Some(entries) = self.table(&entry.value, "market", KEYS) else {
             return m;
@@ -121,6 +155,14 @@ impl Reader<'_> {
             let what = format!("`market.{}`", e.key);
             if e.key == "intervals" {
                 m.intervals = self.intervals(&e.value);
+                continue;
+            }
+            if e.key == "symbol" {
+                m.symbol = self.shape(&e.value);
+                continue;
+            }
+            if e.key == "price_rule" {
+                m.price_rule = self.price_rule(&e.value);
                 continue;
             }
             let Some(text) = self.str_of(&e.value, &what) else {
@@ -164,12 +206,14 @@ impl Reader<'_> {
                         && text.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
                 }
                 "open" | "close" => minutes(text, false).is_some(),
+                "lot" => decimal(text),
                 "utc_offset" => minutes(text, true).is_some(),
                 _ => true,
             };
             if !valid {
                 let form = match e.key.as_str() {
                     "currency" => "a code in capitals, such as \"USD\"",
+                    "lot" => "a decimal, such as \"1\" or \"0.001\"",
                     "utc_offset" => "\"+HH:MM\" or \"-HH:MM\"",
                     _ => "\"HH:MM\", at most \"24:00\"",
                 };
@@ -187,6 +231,7 @@ impl Reader<'_> {
                 "currency" => m.currency = text,
                 "open" => m.open = text,
                 "close" => m.close = text,
+                "lot" => m.lot = Some(text),
                 _ => m.utc_offset = text,
             }
         }
@@ -200,6 +245,91 @@ impl Reader<'_> {
             self.error(Code::BadValue, "[market] closes before it opens", span, "here");
         }
         m
+    }
+
+    fn shape(&mut self, node: &Node) -> Option<Shape> {
+        let entries = self.table(node, "market.symbol", &["prefix", "suffix", "characters", "length"])?;
+        let mut shape = Shape {
+            low: 1,
+            high: 64,
+            ..Shape::default()
+        };
+        for e in entries {
+            let what = format!("`market.symbol.{}`", e.key);
+            if e.key == "length" {
+                match &e.value.kind {
+                    Kind::Array(items) if items.len() == 2 => {
+                        let low = self.int_of(&items[0], &what);
+                        let high = self.int_of(&items[1], &what);
+                        match (low, high) {
+                            (Some(low), Some(high)) if 1 <= low && low <= high => (shape.low, shape.high) = (low, high),
+                            _ => self.error(
+                                Code::BadValue,
+                                format!("{what} is [least, most], from 1"),
+                                e.value.span,
+                                "here",
+                            ),
+                        }
+                    }
+                    _ => self.error(Code::BadValue, format!("{what} is [least, most]"), e.value.span, "here"),
+                }
+                continue;
+            }
+            let Some(text) = self.str_of(&e.value, &what) else {
+                continue;
+            };
+            match e.key.as_str() {
+                "prefix" => shape.prefix = text.to_string(),
+                "suffix" => shape.suffix = text.to_string(),
+                _ => match characters(text) {
+                    Some(set) => shape.characters = set,
+                    None => self.error(
+                        Code::BadValue,
+                        format!("{what} lists characters and ranges, such as \"A-Z0-9.\""),
+                        e.value.span,
+                        "here",
+                    ),
+                },
+            }
+        }
+        Some(shape)
+    }
+
+    fn price_rule(&mut self, node: &Node) -> Option<PriceRule> {
+        let bad = |r: &mut Self| {
+            r.error(
+                Code::BadValue,
+                "`market.price_rule` is \"krx\", \"us equity\" or bands, [[\"0\", \"1\"], [\"2000\", \"5\"]]",
+                node.span,
+                "here",
+            );
+            None
+        };
+        match &node.kind {
+            Kind::Str(s) if s == "krx" => Some(PriceRule::Krx),
+            Kind::Str(s) if s == "us equity" => Some(PriceRule::UsEquity),
+            Kind::Array(items) if !items.is_empty() => {
+                let mut bands = vec![];
+                for item in items {
+                    let Kind::Array(pair) = &item.kind else {
+                        return bad(self);
+                    };
+                    let texts: Vec<&str> = pair
+                        .iter()
+                        .filter_map(|n| match &n.kind {
+                            Kind::Str(t) if decimal(t) => Some(t.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    let [from, tick] = texts.as_slice() else {
+                        return bad(self);
+                    };
+                    bands.push((from.to_string(), tick.to_string()));
+                }
+                Some(PriceRule::Bands(bands))
+            }
+            _ => bad(self),
+        }
     }
 
     fn intervals(&mut self, node: &Node) -> Vec<String> {
@@ -254,9 +384,10 @@ impl Reader<'_> {
                 optional: false,
                 default: None,
                 prompt: None,
+                digits: None,
             };
             let path = format!("login.{}", e.key);
-            if let Some(items) = self.table(&e.value, &path, &["secret", "optional", "default", "prompt"]) {
+            if let Some(items) = self.table(&e.value, &path, &["secret", "optional", "default", "prompt", "digits"]) {
                 for i in items {
                     let what = format!("`{path}.{}`", i.key);
                     match i.key.as_str() {
@@ -264,6 +395,13 @@ impl Reader<'_> {
                         "optional" => f.optional = self.bool_of(&i.value, &what).unwrap_or(false),
                         "default" => f.default = self.str_of(&i.value, &what).map(String::from),
                         "prompt" => f.prompt = self.str_of(&i.value, &what).map(String::from),
+                        "digits" => match self.int_of(&i.value, &what) {
+                            Some(n) if n >= 1 => f.digits = Some(n),
+                            Some(_) => {
+                                self.error(Code::BadValue, format!("{what} is at least 1"), i.value.span, "here")
+                            }
+                            None => {}
+                        },
                         _ => {}
                     }
                 }
@@ -547,6 +685,26 @@ pub fn minutes(text: &str, offset: bool) -> Option<i32> {
         return None;
     }
     Some(sign * (hours * 60 + mins))
+}
+
+/// A character set spelled out from its characters and `A-Z` ranges.
+fn characters(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if i + 2 < chars.len() && chars[i + 1] == '-' {
+            if chars[i] > chars[i + 2] {
+                return None;
+            }
+            out.extend(chars[i]..=chars[i + 2]);
+            i += 3;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    (!out.is_empty() && out.is_ascii()).then_some(out)
 }
 
 #[cfg(test)]

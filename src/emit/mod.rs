@@ -28,7 +28,13 @@ pub fn generate(spec: &Spec, options: &Options) -> String {
     o.line("// clang-format off");
     o.line("#pragma once");
     o.line("");
-    for include in ["algotradelib/adapter", "algotradelib/broker", "algotradelib/network"] {
+    for include in [
+        "algotradelib/adapter",
+        "algotradelib/broker",
+        "algotradelib/krx",
+        "algotradelib/network",
+        "algotradelib/us",
+    ] {
         o.line(&format!("#include <{include}>"));
     }
     o.line("");

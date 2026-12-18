@@ -1,6 +1,7 @@
 // The generated client's rules, on tests/specs/sample.toml (`sample`) and an edited copy (`variant`), through the
 // library's `BlockingSession` and a scripted transport that records every request.
 
+#include <ahead.hpp>
 #include <edge.hpp>
 #include <edsign.hpp>
 #include <forms.hpp>
@@ -1037,6 +1038,13 @@ struct EdSign {
   using Request = edsign::engine::Request;
 };
 
+struct Ahead {
+  using Client = ahead::Client;
+  using Operations = ahead::Operations;
+  using Config = ahead::Config;
+  using Request = ahead::engine::Request;
+};
+
 struct Strict {
   using Client = strict::Client;
   using Operations = strict::Operations;
@@ -1577,4 +1585,115 @@ TEST_CASE("bars going back stop at the day asked", "[forms]") {
   REQUIRE(series);
   CHECK(series.value().bars_.size() == 2);
   CHECK(script->sent_.size() == 1);
+}
+
+TEST_CASE("an instrument of another country venue or shape is refused and rows keep their symbol's shape", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  const auto refused = [&](atl::InstrumentId id) {
+    const auto quote = client->quote(id);
+    return !quote && outcome(quote) == SendOutcome::REFUSED_LOCALLY;
+  };
+  CHECK(refused(atl::InstrumentId{atl::Country::KR, atl::Venue::UNSPECIFIED, "AAPL"}));
+  CHECK(refused(atl::InstrumentId{atl::Country::US, atl::Venue::KRX, "AAPL"}));
+  CHECK(refused(us("BRK.B")));
+  CHECK(refused(us("ABCDEFGHI")));
+  CHECK(script->sent_.empty());
+  script->add(200, R"({"rows":[{"asset":"aapl","free":"1"},{"asset":"MSFT","free":"2"}]})");
+  const auto held = client->holdings();
+  REQUIRE(held);
+  REQUIRE(held.value().positions_.size() == 1);
+  CHECK(held.value().positions_[0].instrument_.symbol_ == "KRW-MSFT");
+  script->add(200, R"({"result":[{"ticker":"AAPL","name":"Apple"}]})");
+  const auto listed = client->instrument(us("AAPL"));
+  REQUIRE(listed);
+  CHECK(listed.value().lot_size_ == atl::Decimal64::parse("1"));
+  CHECK(listed.value().price_rule_.bands_.size() == 2);
+}
+
+TEST_CASE("an order's quantity price total words and login are checked before sending", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.env_ = "real";
+  settings.login_.key_ = "K";
+  settings.login_.pin_ = "12a4";
+  auto client = connect<Strict>(script, settings);
+  const auto refused = [&](const atl::OrderRequest& placed) {
+    const auto result = client->place(placed);
+    return !result && outcome(result) == SendOutcome::REFUSED_LOCALLY;
+  };
+  const auto limit = [](std::string quantity, std::string price) {
+    return order("AAPL", atl::OrderSide::BUY, atl::OrderType::LIMIT, std::move(quantity), std::move(price));
+  };
+  CHECK(refused(limit("10", "101.5")));
+  settings.login_.pin_ = "1234";
+  client = connect<Strict>(script, settings);
+  CHECK(refused(limit("1.5", "101.5")));
+  CHECK(refused(limit("0", "101.5")));
+  CHECK(refused(limit("10", "101.505")));
+  CHECK(refused(limit("10", "0")));
+  CHECK(refused(limit("1000", "101.5")));
+  CHECK(refused(limit("1", "5")));
+  CHECK(refused(order("AAPL", atl::OrderSide::BUY, atl::OrderType::MARKET, "1", std::nullopt)));
+  CHECK(refused(order("AAPL", atl::OrderSide::SELL, atl::OrderType::MARKET, "1", "101.5")));
+  auto routed = limit("10", "101.5");
+  routed.venue_ = atl::Venue::NXT;
+  CHECK(refused(routed));
+  const auto none = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 0));
+  REQUIRE(!none);
+  CHECK(none.error().broker_code_ == "invalid_count");
+  CHECK(script->sent_.empty());
+  script->add(200, R"({"id":"A1","code":"AAPL","qty":"10","price":"101.5"})");
+  REQUIRE(client->place(limit("10", "101.5")));
+  CHECK(script->sent_[0].body_.find(R"("pin":"1234")") != std::string::npos);
+
+  auto other = std::make_shared<Script>();
+  auto sample = sample_client(other);
+  auto away = buy();
+  away.venue_ = atl::Venue::KRX;
+  const auto result = sample->place(away);
+  REQUIRE(!result);
+  CHECK(result.error().broker_code_ == "venue_unsupported");
+}
+
+TEST_CASE("reads before placing hold or refuse the order unsent", "[forms]") {
+  auto script = std::make_shared<Script>();
+  ahead::Config settings;
+  settings.env_ = "real";
+  settings.login_.key_ = "K";
+  auto client = connect<Ahead>(script, settings);
+  const std::string asset = R"({"symbol":"AAPL","tradable":true,"exchange":"NYSE"})";
+  const std::string open = R"({"clocks":[{"market":{"mic":"XNYS"},"phase":"core"}]})";
+  script->add(200, asset);
+  script->add(200, R"({"side":"long","qty":"10"})");
+  script->add(200, open);
+  script->add(200, R"({"id":"1"})");
+  REQUIRE(client->place(order("AAPL", atl::OrderSide::SELL, atl::OrderType::LIMIT, "10", "101.5")));
+  REQUIRE(script->sent_.size() == 4);
+  CHECK(script->sent_[0].target_ == "/assets/AAPL");
+  CHECK(script->sent_[2].target_ == "/clock?markets=XNYS");
+  const auto unsent = [&](const auto& result, const char* code) {
+    REQUIRE(!result);
+    CHECK(!result.error().reached_broker_);
+    CHECK(result.error().broker_code_ == code);
+  };
+  script->add(404, "{}");
+  unsent(client->place(buy()), "instrument_not_listed");
+  script->add(200, asset);
+  script->add(200, R"({"side":"long","qty":"9"})");
+  unsent(client->place(order("AAPL", atl::OrderSide::SELL, atl::OrderType::LIMIT, "10", "101.5")), "position_refused");
+  script->add(200, R"({"symbol":"AAPL","tradable":false,"exchange":"NYSE"})");
+  unsent(client->place(buy()), "asset_refused");
+  script->add(200, asset);
+  script->add(200, R"({"clocks":[{"market":{"mic":"XNYS"},"phase":"closed"}]})");
+  const auto closed = client->place(buy());
+  unsent(closed, "clock_refused");
+  CHECK(closed.error().category_ == atl::ErrorCategory::CANCELLED);
+  script->add(500, "{}");
+  const auto lost = client->place(buy());
+  REQUIRE(!lost);
+  CHECK(!lost.error().reached_broker_);
+  CHECK(script->sent_.size() == 11);
 }
