@@ -1,5 +1,5 @@
-//! The C++ tests, against an installed algotradelib: every header generated from `tests/specs/` and its variants
-//! compiled with warnings as errors, and the forms run in `tests/generated/test-sample.cpp`.
+//! The C++ tests, against an installed algotradelib: every header generated from `tests/specs/`, its variants and
+//! `examples/` compiled with warnings as errors, and the forms run in `tests/generated/test-sample.cpp`.
 //!
 //! They need CMake, a C++17 compiler, Catch2 3 and an algotradelib installed with its CMake package, whose prefixes
 //! `ATLBROKER_TEST_PREFIX` names; without it they pass with a message and run nothing.
@@ -142,6 +142,15 @@ fn generated_headers() {
     let read = |name: &str| std::fs::read_to_string(specs.join(format!("{name}.toml"))).unwrap();
     for name in ["sample", "forms", "strict", "words"] {
         generate(&out, name, &read(name), &[]);
+    }
+    for entry in std::fs::read_dir(root().join("examples")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        run(
+            Command::new(env!("CARGO_BIN_EXE_atlbroker")).arg("check").arg(&path),
+            &out.join(format!("{name}-check.log")),
+        );
+        generate(&out, &name, &std::fs::read_to_string(&path).unwrap(), &[]);
     }
     let sample = read("sample");
     generate(
