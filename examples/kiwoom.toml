@@ -120,8 +120,8 @@ response = { ord_no = "order_id" }
 # return_code 20 states the refusal's code in return_msg as [2000](CODE:text).
 [place.refused]
 declined = { status = 200, return_code = 20, code = { demo = ["800033", "RC4057", "RC4058"], real = ["571445"] }, acknowledgement = { ord_no = "", cncl_qty = "0", mdfy_qty = "0" } }
-throttled = { status = "2xx", return_code = ["1700", "1701", "1702", "1687"], as = "rate limit", wait = 1 }
-too_many = { status = 429, as = "rate limit", wait = 1 }
+throttled = { status = "2xx", return_code = ["1700", "1701", "1702", "1687"], as = "rate limit" }
+too_many = { status = 429, as = "rate limit" }
 login = { status = "2xx", return_code = ["1512", "1513", "1514", "1515", "1516", "8001", "8002", "8003", "8005", "8006", "8009", "8010", "8011", "8012", "8015", "8016", "8020", "8030", "8031", "8040", "8050", "8103"], as = "authentication" }
 invalid = { status = "2xx", return_code = ["1501", "1504", "1505", "1511", "1517", "1901", "1902", "1903", "8104", "8200"] }
 
@@ -136,8 +136,8 @@ response = { ord_no = "order_id" }
 
 [cancel.refused]
 declined = { status = 200, return_code = 20, code = { demo = ["RC4033"], real = ["506550"] }, acknowledgement = { ord_no = "", cncl_qty = "0", mdfy_qty = "0" } }
-throttled = { status = "2xx", return_code = ["1700", "1701", "1702", "1687"], as = "rate limit", wait = 1 }
-too_many = { status = 429, as = "rate limit", wait = 1 }
+throttled = { status = "2xx", return_code = ["1700", "1701", "1702", "1687"], as = "rate limit" }
+too_many = { status = 429, as = "rate limit" }
 login = { status = "2xx", return_code = ["1512", "1513", "1514", "1515", "1516", "8001", "8002", "8003", "8005", "8006", "8009", "8010", "8011", "8012", "8015", "8016", "8020", "8030", "8031", "8040", "8050", "8103"], as = "authentication" }
 invalid = { status = "2xx", return_code = ["1501", "1504", "1505", "1511", "1517", "1901", "1902", "1903", "8104", "8200"] }
 

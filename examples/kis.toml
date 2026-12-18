@@ -143,6 +143,7 @@ response.output = { ODNO = "order_id", KRX_FWDG_ORD_ORGNO = "branch" }
 # Recognized by the built-in, each from its own server, in an HTTP 200 without an acknowledgement.
 [place.refused]
 declined = { status = 200, rt_cd = { real = "7", demo = "1" }, msg_cd = { real = ["APBK3061"], demo = ["40240000", "40570000", "40580000"] }, msg1 = { is = "text" }, output = { is = ["absent", "object"] }, acknowledgement = { "output.ODNO" = "", "output.KRX_FWDG_ORD_ORGNO" = "", "output.ORD_TMD" = "" } }
+throttled = { status = "2xx", msg_cd = ["EGW00201", "EGW00215"], as = "rate limit" }
 
 # The placed quantity with QTY_ALL_ORD_YN Y; the built-in sends the remaining quantity.
 [cancel]
@@ -155,6 +156,7 @@ response.output = { ODNO = "order_id", KRX_FWDG_ORD_ORGNO = "branch", ORD_TMD = 
 
 [cancel.refused]
 declined = { status = 200, rt_cd = { demo = "1" }, msg_cd = { demo = ["40330000"] }, msg1 = { is = "text" }, output = { is = ["absent", "object"] }, acknowledgement = { "output.ODNO" = "", "output.KRX_FWDG_ORD_ORGNO" = "", "output.ORD_TMD" = "" } }
+throttled = { status = "2xx", msg_cd = ["EGW00201", "EGW00215"], as = "rate limit" }
 
 [working_orders]
 doc = "주식정정취소가능주문조회"
