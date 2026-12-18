@@ -175,6 +175,22 @@ fn generated_headers() {
         "",
     );
     generate(&out, "bare", &bare, &[]);
+    let mut edge = edit(&sample, "name = \"sample\"", "name = \"edge\"");
+    edge = edit(
+        &edge,
+        "last = { \"data.more\" = [\"N\"] }\n",
+        "last = { \"data.more\" = [\"N\"] }\nabsent = \"last\"\n",
+    );
+    edge = edit(&edge, "qty = \"0\" }\n", "qty = \"0\" }\nok = { status = \"2xx\" }\n");
+    edge = edit(&edge, "too_late = { status = 200,", "too_late = { status = 409,");
+    generate(&out, "edge", &edge, &[]);
+    let omitted = edit(&sample, "name = \"sample\"", "name = \"omitted\"");
+    let omitted = edit(
+        &omitted,
+        "tif = \"{time_in_force}\"",
+        "tif = \"{time_in_force}{option.memo?}\"",
+    );
+    generate(&out, "omitted", &omitted, &[]);
     generate(
         &out,
         "sample_cmdatl",

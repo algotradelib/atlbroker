@@ -117,6 +117,8 @@ request = { ord_no = "{order_id}", org_no = "{branch}", code = "{symbol}", qty =
 
 [cancel.refused]
 too_late = { status = 200, result = "9", code = ["E2001"], acknowledgement = { "data.qty" = 0 } }
+gone = { status = 404, code = ["E2002"] }
+gateway = { status = 403 }
 
 [working_orders]
 method = "GET"

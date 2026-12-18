@@ -1,6 +1,8 @@
 // The generated client's rules, on tests/specs/sample.toml (`sample`) and an edited copy (`variant`), through the
 // library's `BlockingSession` and a scripted transport that records every request.
 
+#include <edge.hpp>
+#include <omitted.hpp>
 #include <sample.hpp>
 #include <variant.hpp>
 
@@ -28,11 +30,16 @@ atl::network::HttpResponse reply(int status, std::string body, std::vector<Heade
   return out;
 }
 
+std::chrono::system_clock::time_point noon() {
+  return std::chrono::system_clock::time_point{} + std::chrono::seconds(1772467200);
+}
+
 // Replies in order, a throw for an empty one; token requests get `token_` and are kept apart.
 struct Script {
   std::deque<std::optional<atl::network::HttpResponse>> replies_;
   std::vector<sample::engine::Request> sent_;
   int tokens_{0};
+  std::chrono::system_clock::time_point now_ = noon();
   atl::network::HttpResponse token_ = reply(200, R"({"access_token":"T","expires_in":3600})");
 
   template <class Request>
@@ -61,10 +68,6 @@ struct Script {
     replies_.emplace_back(std::nullopt);
   }
 };
-
-std::chrono::system_clock::time_point noon() {
-  return std::chrono::system_clock::time_point{} + std::chrono::seconds(1772467200);
-}
 
 template <class Config>
 Config config() {
@@ -122,7 +125,9 @@ auto connect(const std::shared_ptr<Script>& script) {
     [script](const typename Namespace::Request& request) {
       return script->answer(request);
     },
-    noon
+    [script] {
+      return script->now_;
+    }
   );
   return std::make_shared<Broker<Client>>(
     Broker<Client>{atl::BlockingSession<Client>(std::make_shared<Client>(std::move(operations), noon), {})}
@@ -141,6 +146,20 @@ struct Variant {
   using Operations = variant::Operations;
   using Config = variant::Config;
   using Request = variant::engine::Request;
+};
+
+struct Edge {
+  using Client = edge::Client;
+  using Operations = edge::Operations;
+  using Config = edge::Config;
+  using Request = edge::engine::Request;
+};
+
+struct Omitted {
+  using Client = omitted::Client;
+  using Operations = omitted::Operations;
+  using Config = omitted::Config;
+  using Request = omitted::engine::Request;
 };
 
 auto sample_client(const std::shared_ptr<Script>& script) {
@@ -575,4 +594,68 @@ TEST_CASE("ids pass through as written", "[references]") {
   REQUIRE(listed.value().orders_.size() == 2);
   CHECK(listed.value().orders_[0].ref_.primary_ == "B1:AAPL:000123");
   CHECK(listed.value().orders_[1].ref_.primary_ == "B1:AAPL: 45 ");
+}
+
+TEST_CASE("a page flag that is an object or an array is incomplete", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = connect<Edge>(script);
+  for (const char* flag : {R"("more":{},"next":"c1",)", R"("more":["N"],"next":"c1",)"}) {
+    script->add(200, page({}, flag));
+    const auto history = client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2});
+    REQUIRE(!history);
+    CHECK(history.error().broker_code_ == "incomplete_listing");
+  }
+}
+
+TEST_CASE("an acknowledgement field of any refusal vetoes every refusal", "[acknowledgements]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, placed);
+  REQUIRE(client->place(buy()));
+  const auto cancel = [&](int status, const std::string& body) {
+    script->add(status, body);
+    return outcome(client->cancel("B1:AAPL:0001"));
+  };
+  CHECK(cancel(404, R"({"result":"1","error":{"code":"E2002"},"data":{"qty":"1"}})") == SendOutcome::INDETERMINATE);
+  CHECK(cancel(403, R"({"data":{"qty":"1"}})") == SendOutcome::INDETERMINATE);
+  CHECK(cancel(404, R"({"result":"1","error":{"code":"E2002"},"data":{"qty":""}})") == SendOutcome::REJECTED);
+  CHECK(cancel(403, "<html>forbidden</html>") == SendOutcome::REJECTED);
+}
+
+TEST_CASE("an unreadable order success is unknown", "[order replies]") {
+  auto script = std::make_shared<Script>();
+  auto client = connect<Edge>(script);
+  script->add(200, placed);
+  script->add(200, "<html>done</html>");
+  REQUIRE(client->place(buy()));
+  CHECK(outcome(client->cancel("B1:AAPL:0001")) == SendOutcome::INDETERMINATE);
+}
+
+TEST_CASE("a value whose field is left out is refused before dispatch", "[before dispatch]") {
+  auto script = std::make_shared<Script>();
+  auto client = connect<Omitted>(script);
+  auto lasting = buy();
+  lasting.time_in_force_ = atl::TimeInForce::IMMEDIATE_OR_CANCEL;
+  const auto result = client->place(lasting);
+  CHECK(outcome(result) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(result.error().broker_code_ == "order_unsupported");
+  CHECK(script->sent_.empty());
+  CHECK(script->tokens_ == 0);
+}
+
+TEST_CASE("a failed token renewal leaves no token to reuse", "[before dispatch]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->token_ = reply(200, R"({"access_token":"T1","expires_in":100})");
+  script->add(200, placed);
+  REQUIRE(client->place(buy()));
+  script->now_ += std::chrono::seconds(50);
+  script->token_ = reply(200, R"({"access_token":"T2","expires_in":"soon"})");
+  CHECK(outcome(client->place(buy())) == SendOutcome::REFUSED_LOCALLY);
+  script->token_ = reply(200, R"({"access_token":"T3","expires_in":3600})");
+  script->add(200, placed);
+  REQUIRE(client->place(buy()));
+  CHECK(script->tokens_ == 3);
+  REQUIRE(script->sent_.size() == 2);
+  CHECK(script->sent_[1].headers_[0].second == "Bearer T3");
 }

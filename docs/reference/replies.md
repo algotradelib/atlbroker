@@ -23,6 +23,7 @@ rate_limited = { status = 429 }
 
 A field is named by its path from the reply's root, dotted: `error.code`.
 A success is a 2xx reply whatever `ok` says; `ok` says which 2xx replies.
+An order call's success also needs a reply that reads as JSON: any other 2xx leaves the outcome unknown.
 `unauthorized` is read on reads only: after an order is sent, a refused token is no refusal of the order.
 
 ## Conditions
@@ -100,7 +101,8 @@ After an order is sent, any other failure leaves its outcome unknown, whatever i
 A refusal may be a status alone where the broker refuses before any route, such as a 401 from its gateway.
 
 `acknowledgement` names the fields that carry an acknowledgement, and the forms in which they are empty: `""` is absent or the empty text, and `0` is also a number zero or a text of zeros.
-A reply with any of them outside its empty forms is not a refusal.
+The fields of every refusal of a call count for each of them: a reply with any of them outside its empty forms is no refusal of that call.
+A status-only refusal is the exception when the reply cannot be read.
 
 No reply may be both a success and a refusal: a refusal states a status or a field value that `ok` cannot have, in each environment.
 A success's statuses are the 2xx ones `ok` lists, and a condition with no value for an environment keeps nothing apart there.
@@ -115,12 +117,12 @@ reference = "{branch}:{order_id}"
 unique_references = true
 ```
 
-`reference` is made of the words `order_id`, `branch` and `symbol`, each once and `order_id` always, with a separator between two of them, so that a cancel splits it back; `{order_id}` by default.
+`reference` is made of the words `order_id`, `branch` and `symbol`, each once and `order_id` always, with a separator between two of them, one character and not a control character, so that a cancel splits it back; `{order_id}` by default.
 `unique_references` states that the broker never reuses a reference in the account, even on a later day; `false` by default.
 
 A part is the reply's field as written, an integer in its decimal digits: `0001` and `1` are two orders, and no spelling stands for another.
 A reference names an order in the account it was placed from, and only that day unless `unique_references` is `true`.
-A part that is empty or holds a separator leaves a reference unreadable: a placement's outcome is then unknown, and a listing is incomplete.
+A part that is empty or holds any of the reference's separators leaves a reference unreadable: a placement's outcome is then unknown, and a listing is incomplete.
 
 ## Pages
 
@@ -139,7 +141,7 @@ carry = { "headers.next-key" = "headers.next-key" }
 | --- | --- |
 | `request` | fields sent on each page: `first` on the first, none when absent, and `next` on the others |
 | `more` | one reply field and the values that say another page follows |
-| `last` | the same field's values that say this page is the last |
+| `last` | the same field's values that say this page is the last; the same field only |
 | `absent` | `"last"`: a reply without the `more` field is the last page |
 | `carry` | request fields and the reply fields they are sent back from, such as a cursor |
 | `full_page` | a page of this many rows makes the listing incomplete |
@@ -147,6 +149,7 @@ carry = { "headers.next-key" = "headers.next-key" }
 
 `headers.NAME` names a header, in a request or a reply.
 With `more`, only a value of `more` with what the next request needs goes on, and only a value of `last`, or a missing field with `absent = "last"`, ends the listing; any other value makes it incomplete.
+Only a missing field is absent: an object, an array, `null` or a path through a non-object makes the listing incomplete.
 Without `more`, a listing goes on while a carried field has a value and ends when none has.
 A listing that is incomplete, or stops at `max_pages` with more offered, is never read as the absence of an order.
 A page's rows are the array where the paths of the call's words meet; a reply without it is incomplete.

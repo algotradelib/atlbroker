@@ -680,6 +680,15 @@ struct Reply {
     }
     return text_of(*value);
   }
+
+  /** @brief Whether a field or a header is absent; a path through a non-object is not. */
+  bool absent(std::string_view path) const {
+    if (path.substr(0, 8) == "headers.") {
+      return !header(http_, path.substr(8));
+    }
+    const json::value* value = nullptr;
+    return find(root(), path, value) == Found::ABSENT;
+  }
 };
 
 /** @brief HTTPS, or HTTP to the local machine, through the library's client; one connection per host. */
@@ -1021,13 +1030,13 @@ public:
       const auto& call = spec_->place_;
       Values values = order_values(order);
       values.text_[Name::QUANTITY] = order.quantity_.str();
-      check_placement(call, order, values.side_);
       if (order.type_ == atl::OrderType::LIMIT) {
         if (!order.price_) {
           refuse("missing_price", "a limit order needs its price");
         }
         values.text_[Name::PRICE] = order.price_->str();
       }
+      check_placement(call, order, values);
       const auto http = write(call, values);
       const Reply reply(http);
       std::vector<std::string> parts;
@@ -1112,8 +1121,9 @@ private:
     return nullptr;
   }
 
-  /** The words a placement sends, each mapped, or a refusal before sending. */
-  void check_placement(const Call& call, const atl::OrderRequest& order, const std::string& side) const {
+  /** The words a placement sends, each mapped and in a field it sends, or a refusal before sending. */
+  void check_placement(const Call& call, const atl::OrderRequest& order, const Values& values) const {
+    const auto& side = values.side_;
     bool sided = false;
     bool typed = false;
     bool lasting = false;
@@ -1151,6 +1161,9 @@ private:
           }
           if (const auto* codes = table(field.name_); codes != nullptr && !code_of(*codes, word)) {
             unsupported(word + " for " + side + " orders");
+          }
+          if (!render(*sent, values, field.name_, true)) {
+            unsupported(word + " for " + side + " orders here: `" + field.name_ + "` is left out");
           }
         }
       }
@@ -1449,25 +1462,30 @@ private:
       if (!got || got->empty()) {
         throw failed_token("its reply has no token");
       }
-      expires_.reset();
+      std::optional<std::chrono::system_clock::time_point> expires;
       if (const auto in = number(call, reply.root(), "expires_in")) {
         auto seconds = in->coefficient();
         for (auto scale = in->scale(); scale > 0; --scale) {
           seconds /= 10;
         }
-        expires_ = now_() + std::chrono::seconds(seconds);
+        expires = now_() + std::chrono::seconds(seconds);
       } else if (const auto* word = find_word(call, "expires_at")) {
         if (const auto at = text(call, reply.root(), "expires_at")) {
-          expires_ = moment(parse_time(*at, word->format_, word->pattern_), false);
+          expires = moment(parse_time(*at, word->format_, word->pattern_), false);
         }
       }
       token_ = std::move(got);
+      expires_ = expires;
     } catch (const Failure& failure) {
+      token_.reset();
+      expires_.reset();
       if (!failure.error_.reached_broker_) {
         throw;
       }
       throw failed_token(failure.error_.message_);
     } catch (const std::exception& raised) {
+      token_.reset();
+      expires_.reset();
       throw failed_token(raised.what());
     }
   }
@@ -1496,11 +1514,21 @@ private:
     const auto request = build(call, values, {});
     auto http = dispatch(request, true);
     const Reply reply(http);
-    if (success(call, reply)) {
+    if (success(call, reply) && reply.root() != nullptr) {
       return http;
     }
+    std::vector<Ack> acknowledgements;
     for (const auto& refusal : call.refused_) {
-      if (holds(refusal.pred_, reply) && unacknowledged(refusal, reply)) {
+      acknowledgements.insert(acknowledgements.end(), refusal.acknowledgement_.begin(), refusal.acknowledgement_.end());
+    }
+    for (const auto& refusal : call.refused_) {
+      const bool status_only = std::all_of(refusal.pred_.begin(), refusal.pred_.end(), [](const Cond& cond) {
+        return cond.status_;
+      });
+      if (!holds(refusal.pred_, reply)) {
+        continue;
+      }
+      if ((status_only && reply.root() == nullptr) || unacknowledged(acknowledgements, reply)) {
         atl::BrokerError error = failed(call, reply, true);
         error.category_ = atl::ErrorCategory::INVALID_ARGUMENT;
         error.message_ = call.name_ + " refused (" + refusal.name_ + ")";
@@ -1515,9 +1543,9 @@ private:
     throw Failure{failed(call, reply, true)};
   }
 
-  /** Whether every acknowledgement field is absent or in an empty form; an unreadable path blocks it. */
-  static bool unacknowledged(const Refusal& refusal, const Reply& reply) {
-    for (const auto& ack : refusal.acknowledgement_) {
+  /** Whether every acknowledgement field of the call is absent or in an empty form; an unreadable path blocks it. */
+  static bool unacknowledged(const std::vector<Ack>& acknowledgements, const Reply& reply) {
+    for (const auto& ack : acknowledgements) {
       const json::value* value = nullptr;
       const auto found = find(reply.root(), ack.path_, value);
       if (found == Found::ABSENT) {
@@ -1784,16 +1812,24 @@ private:
         }
       }
       if (paging->more_) {
+        if (reply.absent(paging->more_->path_)) {
+          if (paging->absent_last_) {
+            return;
+          }
+          throw incomplete("the page flag is missing");
+        }
         const auto flag = reply.text(paging->more_->path_, true);
+        if (!flag) {
+          throw incomplete("the page flag is not a text");
+        }
         const auto in = [&](const std::optional<Flag>& listed) {
-          return flag && listed &&
-            std::find(listed->values_.begin(), listed->values_.end(), *flag) != listed->values_.end();
+          return listed && std::find(listed->values_.begin(), listed->values_.end(), *flag) != listed->values_.end();
         };
-        if (in(paging->last_) || (!flag && paging->absent_last_)) {
+        if (in(paging->last_)) {
           return;
         }
         if (!in(paging->more_)) {
-          throw incomplete(flag ? "the page flag says `" + *flag + "`" : "the page flag is missing");
+          throw incomplete("the page flag says `" + *flag + "`");
         }
         if (!cursor) {
           throw incomplete("another page follows, but the reply gives no cursor for it");

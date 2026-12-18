@@ -118,6 +118,7 @@ Each table belongs to a field that sends or reads through it, and holds words of
 A request field or header whose template sends `{side}`, `{order_type}`, `{time_in_force}`, `{interval}`, `{adjusted}` or `{venue}` sends the code its table gives for the word; with no table it sends the word itself.
 A placement accepts only the order types, times in force and sides its tables map, so each of them goes through one table in a call, or through tables of the same words.
 A placement that sends no `{order_type}` takes limit orders only, and one that sends no `{time_in_force}` takes day orders only.
+A side, order type or time in force whose field the request leaves out, as `"{time_in_force}{option.memo?}"` does without a memo, is refused.
 Each of these is refused before anything is sent, a token request included.
 Two fields may send the same value in codes of their own, such as a path segment and a body field: their tables hold the same words, and each field sends its own code for the word.
 
