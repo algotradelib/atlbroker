@@ -20,6 +20,9 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
         }
     }
     for call in spec.token.iter().chain(&spec.calls) {
+        if call.incomplete.is_some() {
+            continue;
+        }
         let host = call.host.as_ref().map_or("rest", |(h, _)| h.as_str());
         if !spec.hosts.iter().any(|h| h.name == host) {
             let span = call.host.as_ref().map_or(call.span, |(_, s)| *s);
@@ -225,8 +228,16 @@ fn words(spec: &Spec, call: &Call, seen: &mut Vec<(String, &'static str)>, err: 
         }
     }
     if matches!(call.op, Some(Op::Place | Op::WorkingOrders | Op::OrderHistory)) {
+        // A placement has the symbol it sends.
+        let sends_symbol = call.op == Some(Op::Place)
+            && call
+                .request
+                .iter()
+                .chain(&call.headers)
+                .flat_map(|f| f.value.values())
+                .any(|t| t.placeholders().any(|p| p.name == Name::Symbol));
         for part in &spec.reference.parts {
-            if !read(part) {
+            if !read(part) && !(*part == "symbol" && sends_symbol) {
                 err(
                     Code::MissingWord,
                     format!("{} reads no `{part}`, a part of the order's reference", call.section),
@@ -616,7 +627,7 @@ fn outcomes(spec: &Spec, call: &Call, err: &mut Err) {
 #[cfg(test)]
 mod tests {
     use crate::diag::Code;
-    use crate::spec::tests::{codes, in_api, read_text, sample_with, without_section};
+    use crate::spec::tests::{SAMPLE, codes, in_api, read_text, sample_with, without_section};
 
     #[test]
     fn every_operation_is_there() {
@@ -725,6 +736,23 @@ mod tests {
             codes(&sample_with("\"{login.key}\"", "\"{login.kye}\"")),
             [Code::UnknownName]
         );
+    }
+
+    #[test]
+    fn a_placement_may_take_the_symbol_from_its_request() {
+        let text = sample_with(
+            "reference = \"{branch}:{order_id}\"",
+            "reference = \"{symbol}:{order_id}\"",
+        )
+        .replace("org_no = \"{branch}\", ", "");
+        assert!(codes(&text).is_empty());
+        let text = sample_with(
+            "ord_no = \"order_id\", org_no = \"branch\" }",
+            "ord_no = \"order_id\" }",
+        );
+        assert_eq!(codes(&text), [Code::MissingWord]);
+        let text = SAMPLE.replacen("org_no = \"branch\", code", "code", 1);
+        assert_eq!(codes(&text), [Code::MissingWord]);
     }
 
     #[test]

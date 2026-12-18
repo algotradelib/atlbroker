@@ -137,6 +137,28 @@ impl Reader<'_> {
         let Some(entries) = self.table(&entry.value, &entry.key, &known) else {
             return call;
         };
+        if let Some(e) = entries.iter().find(|e| e.key == "incomplete")
+            && op.is_some_and(Op::is_listing)
+        {
+            call.incomplete = self
+                .str_of(&e.value, &format!("`{}.incomplete`", entry.key))
+                .map(String::from);
+            for other in entries
+                .iter()
+                .filter(|o| o.key != "incomplete" && known.contains(&o.key.as_str()))
+            {
+                self.error(
+                    Code::UnknownKey,
+                    format!(
+                        "{section} is incomplete, so it has no `{}`: it is never called",
+                        other.key
+                    ),
+                    other.key_span,
+                    "beside `incomplete`",
+                );
+            }
+            return call;
+        }
         let sided = op.is_some_and(Op::is_order);
         let mut body = None;
         let missing: Vec<String> = ["method", "path"]
@@ -210,7 +232,6 @@ impl Reader<'_> {
                 }
                 "response" => call.response = self.mapping(&e.value, &format!("{}.response", entry.key), op),
                 "paging" => call.paging = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
-                "incomplete" => call.incomplete = self.str_of(&e.value, &what).map(String::from),
                 "ok" => call.ok = self.pred(&e.value, &what),
                 "refused" if sided => call.refused = self.refusals(&e.value, &format!("{}.refused", entry.key)),
                 "refused" => {
@@ -392,7 +413,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use crate::diag::Code;
-    use crate::spec::tests::{codes, read_text, sample_with};
+    use crate::spec::tests::{codes, read_text, sample_with, without_section};
     use crate::spec::{Body, Op};
 
     #[test]
@@ -439,6 +460,16 @@ mod tests {
         assert!(tr("real", "buy").unwrap().contains("TB"));
         assert!(tr("demo", "sell").unwrap().contains("VS"));
         assert_eq!(place.body, Body::Json);
+    }
+
+    #[test]
+    fn a_listing_may_be_incomplete_alone() {
+        let text = without_section("order_history") + "[order_history]\nincomplete = \"symbol required\"\n";
+        let spec = read_text(&text).unwrap();
+        let history = spec.call(Op::OrderHistory).unwrap();
+        assert_eq!(history.incomplete.as_deref(), Some("symbol required"));
+        let text = text.replace("incomplete = ", "method = \"GET\"\nincomplete = ");
+        assert_eq!(codes(&text), [Code::UnknownKey]);
     }
 
     #[test]

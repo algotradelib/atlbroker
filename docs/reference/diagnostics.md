@@ -21,6 +21,7 @@ A value of the wrong TOML type, such as a number where a string goes.
 ### `unknown-key`
 
 A key the table does not have; the nearest known key is named.
+Also a key beside `incomplete`.
 
 ### `missing-key`
 

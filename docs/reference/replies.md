@@ -66,7 +66,7 @@ A word that is a date or a time is followed by its [format](calls.md#formats).
 | `[place]`, `[cancel]` | order_id, branch, symbol |
 | `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, filled, remaining, average_price, ordered_at, date, time |
 
-`[place]` and the two listings also read every part of the order's reference.
+The two listings also read every part of the order's reference, and so does `[place]`, but for `symbol` where it sends `{symbol}`.
 
 A reply field read as `side`, `order_type`, `time_in_force` or `status` goes through the field's [value table](calls.md#value-tables), if it has one, whose words are of that kind.
 A status is one of `open`, `partially filled`, `filled`, `canceled`, `rejected`, `expired`, `cancel pending`, `replace pending` and `replaced`.

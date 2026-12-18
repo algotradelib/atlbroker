@@ -25,8 +25,8 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | --- | --- |
 | `doc` | the operation's name in the broker's document |
 | `host` | a name from `[hosts]`; `rest` by default |
-| `method` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`; required |
-| `path` | from `/`, with `{field}` for a request field sent in the path; required |
+| `method` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`; required but with `incomplete` |
+| `path` | from `/`, with `{field}` for a request field sent in the path; required but with `incomplete` |
 | `headers` | headers for this call, beside `[headers]`, each a template |
 | `request` | the request's fields, each a template |
 | `body` | where `request` goes: `query`, `json` or `form`; `query` for GET and DELETE and `json` otherwise by default |
@@ -34,7 +34,14 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `ok` | the replies that are a success, in place of `[response]`'s |
 | `refused` | place and cancel: the replies that prove a refusal |
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
-| `incomplete` | the two listings: why the broker cannot list every order, so that a listing is always reported incomplete |
+| `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
+
+A listing the broker cannot answer completely holds `incomplete` and no other key: it makes no call, and is always reported incomplete.
+
+```toml
+[order_history]
+incomplete = "the history needs a symbol"
+```
 
 Place and cancel are never `GET`: a client may send a `GET` again when its reply is lost, and an order must go out once.
 A path's `{field}` names a field of `request`; its value is sent in the path, as one segment, and not in the query or the body.
