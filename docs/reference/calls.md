@@ -36,6 +36,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
 | `no_match` | quote, instrument and buying power: what a [row pick](replies.md#paths) with no row reads as: `fail`, `not_listed` (instrument, reached and refused as `instrument_not_listed`) or `zero` (buying power, zero in the asked currency); required with a pick |
+| `signed` | `false` for a public call that [`[signing]`](spec-file.md#signing) leaves unsigned |
 | `stamp` | bars: `open` or `close`, the time a bar is stamped at; `open` by default |
 | `in_progress` | bars: `dropped` leaves out a bar whose period has not ended |
 | `adjusted` | bars: `false` where the broker never adjusts them, whatever is asked |

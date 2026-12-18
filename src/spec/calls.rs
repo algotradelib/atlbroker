@@ -111,6 +111,8 @@ pub struct Call {
     pub newest_first: bool,
     /// Rows left out.
     pub skip: Option<Pred>,
+    /// `signed = false`: a public call, never signed.
+    pub unsigned: bool,
 }
 
 /// A case's interval, environment and `today`, a bound in today's market day or none.
@@ -164,7 +166,7 @@ impl Reader<'_> {
     pub(super) fn call(&mut self, entry: &Entry, op: Option<Op>) -> Call {
         let section = self.section(&entry.key);
         let mut known = vec![
-            "doc", "host", "method", "path", "headers", "request", "body", "response", "ok", "refused",
+            "doc", "host", "method", "path", "headers", "request", "body", "response", "ok", "refused", "signed",
         ];
         if op.is_some_and(Op::pages) {
             known.push("paging");
@@ -218,6 +220,7 @@ impl Reader<'_> {
             never_adjusted: false,
             newest_first: false,
             skip: None,
+            unsigned: false,
         };
         for case in &cases {
             let mut merged: Vec<Entry> = rest
@@ -404,6 +407,15 @@ impl Reader<'_> {
                         None => {}
                     }
                 }
+                "signed" => match e.value.kind {
+                    Kind::Bool(false) => call.unsigned = true,
+                    _ => self.error(
+                        Code::BadValue,
+                        format!("{what} is false, for a public call"),
+                        e.value.span,
+                        "here",
+                    ),
+                },
                 "adjusted" => match e.value.kind {
                     Kind::Bool(false) => call.never_adjusted = true,
                     _ => self.error(

@@ -293,6 +293,15 @@ struct Call {
   bool newest_first_{false};
   /** @brief Rows left out. */
   std::optional<Pred> skip_;
+  /** @brief A public call, never signed. */
+  bool unsigned_{false};
+};
+
+/** @brief How calls are signed: Ed25519 over the query, or a JWT (HS512) with a hash of the fields. */
+struct Signing {
+  bool jwt_{false};
+  Template key_;
+  Template access_;
 };
 
 /** @brief A host's URL, for an environment or all. */
@@ -335,6 +344,7 @@ struct Spec {
   std::vector<std::string> separators_;
   std::vector<Table> tables_;
   std::optional<Call> token_;
+  std::optional<Signing> signing_;
   Call quote_;
   Call bars_;
   Call holdings_;
@@ -383,6 +393,110 @@ struct Failure {
 /** @brief Throws a refusal made before anything was sent. */
 [[noreturn]] inline void refuse(std::string code, std::string message) {
   throw Failure{atl::adapter::local_refusal(std::move(code), std::move(message))};
+}
+
+/** @brief A signature that could not be made: nothing is sent, and the message never holds the key. */
+[[noreturn]] inline void unsigned_request(const std::string& why) {
+  auto error = atl::adapter::local_refusal("signing_failed", "not sent: " + why);
+  error.category_ = atl::ErrorCategory::AUTHENTICATION;
+  throw Failure{std::move(error)};
+}
+
+inline std::string base64(std::string_view input, bool url = false) {
+  std::string out(4 * ((input.size() + 2) / 3) + 1, '\0');
+  const auto count = EVP_EncodeBlock(
+    reinterpret_cast<unsigned char*>(out.data()), reinterpret_cast<const unsigned char*>(input.data()),
+    static_cast<int>(input.size())
+  );
+  out.resize(static_cast<std::size_t>(count));
+  if (url) {
+    std::replace(out.begin(), out.end(), '+', '-');
+    std::replace(out.begin(), out.end(), '/', '_');
+    out.erase(out.find_last_not_of('=') + 1);
+  }
+  return out;
+}
+
+/** @brief An Ed25519 signature of a payload, in base64, with an unencrypted PEM key or its base64 body alone. */
+inline std::string ed25519(std::string_view text, std::string_view payload) {
+  constexpr std::string_view space = " \t\r\n";
+  text.remove_prefix(std::min(text.find_first_not_of(space), text.size()));
+  text = text.substr(0, text.find_last_not_of(space) + 1);
+  const std::string pem = text.find("-----BEGIN") != std::string_view::npos ?
+    std::string(text) + "\n" :
+    "-----BEGIN PRIVATE KEY-----\n" + std::string(text) + "\n-----END PRIVATE KEY-----\n";
+  std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())), &BIO_free);
+  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+    bio ?
+      PEM_read_bio_PrivateKey(
+        bio.get(), nullptr,
+        [](char*, int, int, void*) {
+          return -1;
+        },
+        nullptr
+      ) :
+      nullptr,
+    &EVP_PKEY_free
+  );
+  if (!key || EVP_PKEY_get_id(key.get()) != EVP_PKEY_ED25519) {
+    unsigned_request("the signing key is not an unencrypted Ed25519 PEM private key");
+  }
+  std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), &EVP_MD_CTX_free);
+  unsigned char signature[64];
+  std::size_t length = sizeof(signature);
+  if (
+    !context || EVP_DigestSignInit(context.get(), nullptr, nullptr, nullptr, key.get()) != 1 ||
+    EVP_DigestSign(
+      context.get(), signature, &length, reinterpret_cast<const unsigned char*>(payload.data()), payload.size()
+    ) != 1
+  ) {
+    unsigned_request("Ed25519 signing failed");
+  }
+  return base64(std::string_view(reinterpret_cast<const char*>(signature), length));
+}
+
+/** @brief A JWT signed with HMAC SHA-512, its claims the access key, a fresh nonce and the fields' hash. */
+inline std::string jwt_hs512(const std::string& secret, const std::string& access, const std::string& fields) {
+  std::array<unsigned char, 16> random{};
+  if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1) {
+    unsigned_request("no random bytes for a nonce");
+  }
+  random[6] = static_cast<unsigned char>((random[6] & 0x0F) | 0x40);
+  random[8] = static_cast<unsigned char>((random[8] & 0x3F) | 0x80);
+  static constexpr char hex[] = "0123456789abcdef";
+  std::string nonce;
+  for (std::size_t index = 0; index < random.size(); ++index) {
+    nonce += std::string(index == 4 || index == 6 || index == 8 || index == 10 ? "-" : "") + hex[random[index] >> 4] +
+      hex[random[index] & 0x0F];
+  }
+  json::object claims;
+  claims["access_key"] = access;
+  claims["nonce"] = nonce;
+  if (!fields.empty()) {
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+    unsigned length = 0;
+    if (EVP_Digest(fields.data(), fields.size(), digest.data(), &length, EVP_sha512(), nullptr) != 1) {
+      unsigned_request("SHA-512 failed");
+    }
+    std::string hash;
+    for (unsigned index = 0; index < length; ++index) {
+      hash += std::string(1, hex[digest[index] >> 4]) + hex[digest[index] & 0x0F];
+    }
+    claims["query_hash"] = hash;
+    claims["query_hash_alg"] = "SHA512";
+  }
+  auto message = base64(R"({"alg":"HS512","typ":"JWT"})", true) + "." + base64(json::serialize(claims), true);
+  std::array<unsigned char, EVP_MAX_MD_SIZE> mac{};
+  std::size_t length = 0;
+  if (
+    EVP_Q_mac(
+      nullptr, "HMAC", nullptr, "SHA512", nullptr, secret.data(), secret.size(),
+      reinterpret_cast<const unsigned char*>(message.data()), message.size(), mac.data(), mac.size(), &length
+    ) == nullptr
+  ) {
+    unsigned_request("HMAC-SHA512 failed");
+  }
+  return message + "." + base64(std::string_view(reinterpret_cast<const char*>(mac.data()), length), true);
 }
 
 /** @brief A row pick that found no row, where the call reads that as zero. */
@@ -1636,6 +1750,23 @@ private:
         refuse("invalid_header", call.name_ + ": header `" + name + "` holds a line break");
       }
     }
+    const auto* signing = spec_->signing_ && !call.unsigned_ && !dry ? &*spec_->signing_ : nullptr;
+    std::string key;
+    if (signing != nullptr) {
+      const auto rendered = render(signing->key_, values, "", false);
+      if (!rendered || rendered->empty()) {
+        unsigned_request("the signing key is missing");
+      }
+      key = *rendered;
+    }
+    if (signing != nullptr && signing->jwt_) {
+      std::string plain;
+      for (const auto& [name, sent] : fields) {
+        plain += (plain.empty() ? "" : "&") + name + "=" + sent;
+      }
+      const auto access = render(signing->access_, values, "", false).value_or("");
+      request.headers_.emplace_back("Authorization", "Bearer " + jwt_hs512(key, access, plain));
+    }
     if (call.body_ == Body::JSON) {
       json::object body;
       for (const auto& [name, sent] : fields) {
@@ -1657,6 +1788,9 @@ private:
     std::string query;
     for (const auto& [name, sent] : fields) {
       query += (query.empty() ? "" : "&") + encode(name, true) + "=" + encode(sent);
+    }
+    if (signing != nullptr && !signing->jwt_) {
+      query += (query.empty() ? "" : "&") + std::string("signature=") + encode(ed25519(key, query));
     }
     if (call.body_ == Body::FORM) {
       request.body_ = query;

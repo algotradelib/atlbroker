@@ -33,9 +33,13 @@ pub fn generate(spec: &Spec, options: &Options) -> String {
     }
     o.line("");
     o.line("#include <boost/json.hpp>");
+    for include in ["bio", "evp", "pem", "rand"] {
+        o.line(&format!("#include <openssl/{include}.h>"));
+    }
     o.line("");
     for include in [
         "algorithm",
+        "array",
         "chrono",
         "cstddef",
         "cstdio",

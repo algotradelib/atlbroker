@@ -91,6 +91,16 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
         o.line("s.token_.emplace();");
         call(o, spec, token, "(*s.token_)");
     }
+    if let Some(signing) = &spec.signing {
+        o.line("s.signing_.emplace();");
+        if signing.scheme == "jwt-hs512" {
+            o.line("s.signing_->jwt_ = true;");
+        }
+        o.line(&format!("s.signing_->key_ = {};", template(&signing.key)));
+        if let Some(access) = &signing.access {
+            o.line(&format!("s.signing_->access_ = {};", template(access)));
+        }
+    }
     for c in &spec.calls {
         let op = c.op.expect("an operation");
         if op == Op::BuyingPower {
@@ -246,6 +256,9 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         if flag {
             o.line(&format!("{at}.{key} = true;"));
         }
+    }
+    if c.unsigned {
+        o.line(&format!("{at}.unsigned_ = true;"));
     }
     if let Some(skip) = &c.skip {
         o.line(&format!("{at}.skip_ = {};", pred(spec, skip)));

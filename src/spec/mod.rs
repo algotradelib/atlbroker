@@ -98,6 +98,18 @@ pub struct Spec {
     pub paging: Vec<Paging>,
     pub token: Option<Call>,
     pub calls: Vec<Call>,
+    pub signing: Option<Signing>,
+}
+
+/// `[signing]`: how each call but those with `signed = false` is signed.
+#[derive(Clone, Debug)]
+pub struct Signing {
+    /// `ed25519` or `jwt-hs512`.
+    pub scheme: String,
+    pub key: Template,
+    /// jwt-hs512: the access key claim.
+    pub access: Option<Template>,
+    pub span: Span,
 }
 
 impl Spec {
@@ -261,6 +273,53 @@ impl Reader<'_> {
         None
     }
 
+    fn signing(&mut self, entry: &Entry) -> Option<Signing> {
+        let entries = self.table(&entry.value, "signing", &["scheme", "key", "access"])?;
+        let get = |key: &str| entries.iter().find(|e| e.key == key);
+        let scheme = get("scheme").and_then(|e| self.str_of(&e.value, "`signing.scheme`").map(|s| (s, e.value.span)));
+        let jwt = match scheme {
+            Some(("ed25519", _)) => false,
+            Some(("jwt-hs512", _)) => true,
+            Some((other, span)) => {
+                self.error(
+                    Code::UnknownValue,
+                    format!("`signing.scheme` is ed25519 or jwt-hs512, not `{other}`"),
+                    span,
+                    "here",
+                );
+                return None;
+            }
+            None => {
+                self.error(
+                    Code::MissingKey,
+                    "[signing] needs `scheme`",
+                    entry.key_span,
+                    "this table",
+                );
+                return None;
+            }
+        };
+        let Some(key) = get("key").and_then(|e| self.template(&e.value, "`signing.key`")) else {
+            self.error(Code::MissingKey, "[signing] needs `key`", entry.key_span, "this table");
+            return None;
+        };
+        let access = get("access").and_then(|e| self.template(&e.value, "`signing.access`"));
+        if jwt != access.is_some() {
+            self.error(
+                Code::MissingKey,
+                "[signing] has `access` for jwt-hs512, its access key claim, and only then",
+                entry.key_span,
+                "this table",
+            );
+        }
+        Some(Signing {
+            scheme: scheme.map(|(s, _)| s.to_string()).unwrap_or_default(),
+            key,
+            access,
+            span: entry.key_span,
+        })
+    }
+
     fn spec(&mut self, block: &Node, anchor: Span) -> Spec {
         const KEYS: &[&str] = &[
             "name",
@@ -275,6 +334,7 @@ impl Reader<'_> {
             "values",
             "paging",
             "token",
+            "signing",
             "quote",
             "bars",
             "holdings",
@@ -337,6 +397,7 @@ impl Reader<'_> {
         let values = block.get("values").map(|e| self.values(&e.value)).unwrap_or_default();
         let paging = block.get("paging").map(|e| self.paging(&e.value)).unwrap_or_default();
         let token = block.get("token").map(|e| self.call(e, None));
+        let signing = block.get("signing").and_then(|e| self.signing(e));
         let mut calls = vec![];
         for op in Op::ALL {
             if let Some(e) = block.get(op.name()) {
@@ -357,6 +418,7 @@ impl Reader<'_> {
             paging,
             token,
             calls,
+            signing,
         }
     }
 

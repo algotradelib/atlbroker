@@ -170,6 +170,24 @@ fn generated_headers() {
         "[order_history]\nincomplete = \"the variant cannot list its history\"\n\n",
     );
     generate(&out, "variant", &variant, &[]);
+    let forms = std::fs::read_to_string(specs.join("forms.toml")).unwrap();
+    let keyed = edit(
+        &forms,
+        "[login]\nkey = {}\n",
+        "[login]\nkey = {}\nsecret = { secret = true }\n",
+    );
+    let mut ed = edit(&keyed, "name = \"forms\"", "name = \"edsign\"");
+    ed = edit(
+        &ed,
+        "[place]\nmethod = \"POST\"\n",
+        "[place]\nmethod = \"POST\"\nbody = \"form\"\n",
+    );
+    ed.push_str("\n[signing]\nscheme = \"ed25519\"\nkey = \"{login.secret}\"\n");
+    generate(&out, "edsign", &ed, &[]);
+    let mut jwt = edit(&keyed, "name = \"forms\"", "name = \"jwt\"");
+    jwt = edit(&jwt, "[quote]\n", "[quote]\nsigned = false\n");
+    jwt.push_str("\n[signing]\nscheme = \"jwt-hs512\"\nkey = \"{login.secret}\"\naccess = \"{login.key}\"\n");
+    generate(&out, "jwt", &jwt, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),
         "buying_power",

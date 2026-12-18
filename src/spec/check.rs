@@ -1,6 +1,6 @@
 //! The checks across sections, once every section reads.
 
-use super::calls::{Call, PathPiece, SIDES};
+use super::calls::{Body, Call, PathPiece, SIDES};
 use super::outcomes::may_overlap;
 use super::tables::{kind_words, of_kind, reply_kind, required};
 use super::template::{Absent, Name, Template};
@@ -26,12 +26,37 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
             environment(spec, case.env, case.span, &mut err);
         }
     }
+    if let Some(signing) = &spec.signing {
+        for t in std::iter::once(&signing.key).chain(&signing.access) {
+            placeholders(spec, None, "[signing]", t, &mut err);
+        }
+    }
     let cases = spec.calls.iter().flat_map(|c| &c.cases);
     for call in spec.token.iter().chain(&spec.calls).chain(cases) {
         if call.incomplete.is_some() {
             continue;
         }
         environment(spec, call.when.env, call.span, &mut err);
+        let signed = spec.signing.as_ref().filter(|_| !call.unsigned);
+        if call.unsigned && spec.signing.is_none() {
+            err(
+                Code::BadValue,
+                format!("{} is unsigned, but no [signing] signs a call", call.section),
+                call.span,
+                "here",
+            );
+        }
+        if signed.is_some_and(|s| s.scheme == "ed25519") && call.body == Body::Json {
+            err(
+                Code::BadValue,
+                format!(
+                    "{} is signed with ed25519, which signs a query or a form body, not JSON",
+                    call.section
+                ),
+                call.span,
+                "here",
+            );
+        }
         let host = call.host.as_ref().map_or("rest", |(h, _)| h.as_str());
         if !spec.hosts.iter().any(|h| h.name == host) {
             let span = call.host.as_ref().map_or(call.span, |(_, s)| *s);

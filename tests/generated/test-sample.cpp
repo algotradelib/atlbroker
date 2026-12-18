@@ -2,7 +2,9 @@
 // library's `BlockingSession` and a scripted transport that records every request.
 
 #include <edge.hpp>
+#include <edsign.hpp>
 #include <forms.hpp>
+#include <jwt.hpp>
 #include <omitted.hpp>
 #include <sample.hpp>
 #include <sideless.hpp>
@@ -1015,4 +1017,144 @@ TEST_CASE("a cancel succeeds on an empty body where its call says so and needs t
   REQUIRE(!blank);
   CHECK(blank.error().category_ == atl::ErrorCategory::PROTOCOL);
   CHECK(demo->cancel("1"));
+}
+
+struct EdSign {
+  using Client = edsign::Client;
+  using Operations = edsign::Operations;
+  using Config = edsign::Config;
+  using Request = edsign::engine::Request;
+};
+
+struct Jwt {
+  using Client = jwt::Client;
+  using Operations = jwt::Operations;
+  using Config = jwt::Config;
+  using Request = jwt::engine::Request;
+};
+
+template <class Broker>
+auto signed_client(const std::shared_ptr<Script>& script, std::string secret) {
+  typename Broker::Config settings;
+  settings.env_ = "real";
+  settings.login_.key_ = "K";
+  settings.login_.secret_ = std::move(secret);
+  return connect<Broker>(script, settings);
+}
+
+std::string unbase64(std::string text, bool url = false) {
+  if (url) {
+    std::replace(text.begin(), text.end(), '-', '+');
+    std::replace(text.begin(), text.end(), '_', '/');
+    text.append((4 - text.size() % 4) % 4, '=');
+  }
+  std::string out(text.size(), '\0');
+  const auto count = EVP_DecodeBlock(
+    reinterpret_cast<unsigned char*>(out.data()), reinterpret_cast<const unsigned char*>(text.data()),
+    static_cast<int>(text.size())
+  );
+  out.resize(static_cast<std::size_t>(count) - static_cast<std::size_t>(std::count(text.end() - 2, text.end(), '=')));
+  return out;
+}
+
+std::string unpercent(const std::string& text) {
+  std::string out;
+  for (std::size_t at = 0; at < text.size(); ++at) {
+    if (text[at] == '%') {
+      out += static_cast<char>(std::stoi(text.substr(at + 1, 2), nullptr, 16));
+      at += 2;
+    } else {
+      out += text[at];
+    }
+  }
+  return out;
+}
+
+TEST_CASE("an ed25519 signature covers the query sent and a bad key sends nothing", "[forms]") {
+  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+    EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519"), &EVP_PKEY_free
+  );
+  std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new(BIO_s_mem()), &BIO_free);
+  REQUIRE(PEM_write_bio_PrivateKey(bio.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr) == 1);
+  char* data = nullptr;
+  const auto size = BIO_get_mem_data(bio.get(), &data);
+  auto script = std::make_shared<Script>();
+  auto client = signed_client<EdSign>(script, std::string(data, static_cast<std::size_t>(size)));
+  script->add(200, R"({"data":[{"code":"XAAPL","last":"1"}]})");
+  REQUIRE(client->quote(us("AAPL")));
+  const auto& target = script->sent_[0].target_;
+  const auto at = target.find("&signature=");
+  REQUIRE(at != std::string::npos);
+  const auto payload = target.substr(target.find('?') + 1, at - target.find('?') - 1);
+  CHECK(payload == "code=XAAPL&ts=1772467200000");
+  const auto signature = unbase64(unpercent(target.substr(at + 11)));
+  std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), &EVP_MD_CTX_free);
+  REQUIRE(EVP_DigestVerifyInit(context.get(), nullptr, nullptr, nullptr, key.get()) == 1);
+  CHECK(
+    EVP_DigestVerify(
+      context.get(), reinterpret_cast<const unsigned char*>(signature.data()), signature.size(),
+      reinterpret_cast<const unsigned char*>(payload.data()), payload.size()
+    ) == 1
+  );
+
+  auto refused = std::make_shared<Script>();
+  auto bad = signed_client<EdSign>(refused, "not a key");
+  const auto failed = bad->quote(us("AAPL"));
+  REQUIRE(!failed);
+  CHECK(outcome(failed) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(failed.error().category_ == atl::ErrorCategory::AUTHENTICATION);
+  CHECK(failed.error().message_.find("not a key") == std::string::npos);
+  CHECK(refused->sent_.empty());
+}
+
+TEST_CASE("a jwt carries the access key a fresh nonce and the hash of the fields and a public call none", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = signed_client<Jwt>(script, "S3CRET");
+  script->add(200, R"({"data":[{"code":"XAAPL","last":"1"}]})");
+  script->add(200, R"({"rows":[]})");
+  script->add(200, R"({"rows":[]})");
+  REQUIRE(client->quote(us("AAPL")));
+  REQUIRE(client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2}));
+  REQUIRE(client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2}));
+  const auto bearer = [&](std::size_t index) {
+    for (const auto& [name, value] : script->sent_[index].headers_) {
+      if (name == "Authorization") {
+        return value.substr(7);
+      }
+    }
+    return std::string();
+  };
+  CHECK(bearer(0).empty());
+  const auto token = bearer(1);
+  const auto first = token.find('.');
+  const auto second = token.rfind('.');
+  const auto claims = boost::json::parse(unbase64(token.substr(first + 1, second - first - 1), true)).as_object();
+  CHECK(claims.at("access_key").as_string() == "K");
+  const std::string fields = "from=2026-03-02T04:59:59Z&to=2026-03-03T05:00:00Z&states[]=done&states[]=cancel";
+  unsigned char digest[64];
+  unsigned length = 0;
+  REQUIRE(EVP_Digest(fields.data(), fields.size(), digest, &length, EVP_sha512(), nullptr) == 1);
+  std::string hash;
+  for (unsigned index = 0; index < length; ++index) {
+    static constexpr char hex[] = "0123456789abcdef";
+    hash += std::string(1, hex[digest[index] >> 4]) + hex[digest[index] & 0x0F];
+  }
+  CHECK(claims.at("query_hash").as_string() == hash);
+  unsigned char mac[64];
+  std::size_t written = 0;
+  const std::string secret = "S3CRET";
+  const auto message = token.substr(0, second);
+  REQUIRE(
+    EVP_Q_mac(
+      nullptr, "HMAC", nullptr, "SHA512", nullptr, secret.data(), secret.size(),
+      reinterpret_cast<const unsigned char*>(message.data()), message.size(), mac, sizeof mac, &written
+    ) != nullptr
+  );
+  CHECK(unbase64(token.substr(second + 1), true) == std::string(reinterpret_cast<const char*>(mac), written));
+  const auto other = bearer(2);
+  const auto nonce = [](const std::string& one) {
+    const auto dot = one.find('.');
+    return boost::json::parse(unbase64(one.substr(dot + 1, one.rfind('.') - dot - 1), true)).as_object().at("nonce");
+  };
+  CHECK(nonce(token) != nonce(other));
 }

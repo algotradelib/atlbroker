@@ -106,3 +106,24 @@ path = "/oauth2/token"
 request = { grant_type = "client_credentials", appkey = "{login.app_key}", appsecret = "{login.app_secret}" }
 response = { access_token = "token", expires_in = "expires_in" }
 ```
+
+## `[signing]`
+
+How each call is signed, but one with `signed = false`:
+
+```toml
+[signing]
+scheme = "jwt-hs512"
+key = "{login.secret_key}"
+access = "{login.access_key}"
+```
+
+| Key | Value |
+| --- | --- |
+| `scheme` | `ed25519`: the query or form body sent, signed with an unencrypted PEM private key, or its base64 body alone, and added as `signature`; `jwt-hs512`: `Authorization: Bearer` with a JWT signed with HMAC SHA-512 |
+| `key` | the private key or the secret, a template |
+| `access` | `jwt-hs512`: the access key the token claims |
+
+A JWT claims a fresh nonce, and the SHA-512 hash of the fields sent as `name=value` joined by `&`, unencoded, where there are fields.
+An `ed25519` call sends no JSON body; a timestamp, where the broker needs one, is a request field such as `"{now epoch ms}"`.
+A call that cannot be signed is not sent, and is refused as authentication; the message never holds the key.
