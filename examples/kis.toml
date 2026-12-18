@@ -115,7 +115,8 @@ path = "/uapi/domestic-stock/v1/trading/inquire-balance"
 headers = { tr_id = { real = "TTTC8434R", demo = "VTTC8434R" } }
 paging = "tr_cont"
 request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", AFHR_FLPR_YN = "Y", OFL_YN = "", INQR_DVSN = "01", UNPR_DVSN = "01", FUND_STTL_ICLD_YN = "N", FNCG_AMT_AUTO_RDPT_YN = "N", PRCS_DVSN = "00", CTX_AREA_FK100 = "", CTX_AREA_NK100 = "" }
-response.output1 = { pdno = "symbol", prdt_name = "name", hldg_qty = "quantity", ord_psbl_qty = "sellable", pchs_avg_pric = "average_price", prpr = "last_price", evlu_amt = "market_value", evlu_pfls_amt = "profit_loss" }
+response.output1 = { pdno = "symbol", prdt_name = "name", hldg_qty = "quantity", ord_psbl_qty = "sellable", pchs_avg_pric = "average_price", prpr = "last_price", evlu_amt = "market_value", evlu_pfls_amt = "profit_loss", pchs_amt = "purchase_value", evlu_pfls_rt = "return percent" }
+totals = { page = "last", KRW = { purchase_value = "output2.0.pchs_amt_smtl_amt", market_value = "output2.0.evlu_amt_smtl_amt", profit_loss = "output2.0.evlu_pfls_smtl_amt" } }
 sellable = "whole holding"
 
 [instrument]
@@ -124,7 +125,7 @@ method = "GET"
 path = "/uapi/domestic-stock/v1/quotations/search-stock-info"
 headers = { tr_id = "CTPF1002R" }
 request = { PRDT_TYPE_CD = "300", PDNO = "{symbol}" }
-response.output = { prdt_name = "name" }
+response.output = { prdt_name = "name", prdt_eng_name = "english_name", std_pdno = "isin", mket_id_cd = "segment", scty_grp_id_cd = "security_type" }
 
 [buying_power]
 doc = "매수가능조회"
@@ -169,7 +170,7 @@ path = "/uapi/domestic-stock/v1/trading/inquire-psbl-rvsecncl"
 headers = { tr_id = "TTTC0084R" }
 paging = "tr_cont"
 request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", INQR_DVSN_1 = "0", INQR_DVSN_2 = "0", CTX_AREA_FK100 = "", CTX_AREA_NK100 = "" }
-response.output = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled" }
+response.output = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force", "session"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled", tot_ccld_amt = "filled_amount", stpm_cndt_pric = "trigger_price unless 0", excg_id_dvsn_cd = "venue" }
 status = [{ compare = "filled > 0", is = "partially filled" }, { is = "open" }]
 
 # Demo has no TTTC0084R: today's unfilled orders from the daily inquiry.
@@ -178,7 +179,7 @@ doc = "주식일별주문체결조회"
 path = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
 headers = { tr_id = "VTTC0081R" }
 request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", INQR_STRT_DT = "{now YYYYMMDD}", INQR_END_DT = "{now YYYYMMDD}", SLL_BUY_DVSN_CD = "00", PDNO = "", ORD_GNO_BRNO = "", ODNO = "", CCLD_DVSN = "02", INQR_DVSN = "00", INQR_DVSN_1 = "", INQR_DVSN_3 = "00", EXCG_ID_DVSN_CD = "KRX", CTX_AREA_FK100 = "", CTX_AREA_NK100 = "" }
-response.output1 = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled", avg_prvs = "average_price unless 0", ord_dt = "date YYYYMMDD", ord_tmd = "time HHmmss" }
+response.output1 = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force", "session"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled", tot_ccld_amt = "filled_amount", stpm_cndt_pric = "trigger_price unless 0", excg_id_dvsn_Cd = "venue", avg_prvs = "average_price unless 0", ord_dt = "date YYYYMMDD", ord_tmd = "time HHmmss" }
 skip = { rmn_qty = "0" }
 
 [order_history]
@@ -188,7 +189,7 @@ path = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
 headers = { tr_id = { real = "TTTC0081R", demo = "VTTC0081R" } }
 paging = "tr_cont"
 request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", INQR_STRT_DT = "{from YYYYMMDD}", INQR_END_DT = "{to YYYYMMDD}", SLL_BUY_DVSN_CD = "00", PDNO = "", ORD_GNO_BRNO = "", ODNO = "", CCLD_DVSN = "00", INQR_DVSN = "00", INQR_DVSN_1 = "", INQR_DVSN_3 = "00", EXCG_ID_DVSN_CD = { real = "ALL", demo = "KRX" }, CTX_AREA_FK100 = "", CTX_AREA_NK100 = "" }
-response.output1 = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled", avg_prvs = "average_price unless 0", ord_dt = "date YYYYMMDD", ord_tmd = "time HHmmss", rmn_qty = "remaining", rjct_qty = "rejected" }
+response.output1 = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force", "session"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled", tot_ccld_amt = "filled_amount", stpm_cndt_pric = "trigger_price unless 0", excg_id_dvsn_Cd = "venue", avg_prvs = "average_price unless 0", ord_dt = "date YYYYMMDD", ord_tmd = "time HHmmss", rmn_qty = "remaining", rjct_qty = "rejected" }
 # KIS states no status: derive_order_status.
 status = [{ compare = "rejected > 0, filled = 0", is = "rejected" }, { cncl_yn = "Y", is = "canceled" }, { compare = "remaining = 0, filled < quantity", is = "canceled" }, { compare = "filled = 0", is = "open" }, { compare = "filled = quantity", is = "filled" }, { is = "partially filled" }]
 
@@ -198,4 +199,8 @@ FID_ORG_ADJ_PRC = { "0" = "adjusted", "1" = "unadjusted" }
 ORD_DVSN = { "00" = "limit day", "01" = "market day", "11" = "limit ioc", "12" = "limit fok", "13" = "market ioc", "14" = "market fok" }
 EXCG_ID_DVSN_CD = { KRX = "KRX", NXT = "NXT", SOR = "COMBINED" }
 sll_buy_dvsn_cd = { "01" = "sell", "02" = "buy" }
-ord_dvsn_cd = { "00" = "limit day", "01" = "market day", "02" = "conditional limit day", "03" = "best limit day", "04" = "primary limit day", "07" = "limit day", "11" = "limit ioc", "12" = "limit fok", "13" = "market ioc", "14" = "market fok", "15" = "best limit ioc", "16" = "best limit fok", "21" = "mid price day", "22" = "stop limit day", "23" = "mid price ioc", "24" = "mid price fok", "27" = "limit day", "28" = "best limit day", "29" = "primary limit day", "41" = "limit day", "42" = "limit ioc", "43" = "limit fok", "44" = "best limit day", "45" = "best limit ioc", "46" = "best limit fok", "47" = "primary limit day" }
+ord_dvsn_cd = { "00" = "limit day", "01" = "market day", "02" = "conditional limit day", "03" = "best limit day", "04" = "primary limit day", "05" = "closing price day, pre market", "06" = "closing price day, after hours", "07" = "limit day, after hours auction", "11" = "limit ioc", "12" = "limit fok", "13" = "market ioc", "14" = "market fok", "15" = "best limit ioc", "16" = "best limit fok", "21" = "mid price day", "22" = "stop limit day", "23" = "mid price ioc", "24" = "mid price fok", "27" = "limit day, gtp", "28" = "best limit day, gtp", "29" = "primary limit day, gtp", "41" = "limit day, after market", "42" = "limit ioc, after market", "43" = "limit fok, after market", "44" = "best limit day, after market", "45" = "best limit ioc, after market", "46" = "best limit fok, after market", "47" = "primary limit day, after market" }
+excg_id_dvsn_cd = { KRX = "KRX", NXT = "NXT", SOR = "COMBINED" }
+excg_id_dvsn_Cd = { KRX = "KRX", NXT = "NXT", SOR = "COMBINED" }
+mket_id_cd = { STK = "KOSPI", KSQ = "KOSDAQ" }
+scty_grp_id_cd = { ST = "stock", KN = "stock", FS = "foreign stock", DR = "depositary receipt", IF = "infrastructure fund", RT = "reit", EF = "etf", FE = "foreign etf", EN = "etn", SW = "stock warrant", SR = "stock warrant" }

@@ -7,6 +7,8 @@ doc = "Toss Securities Open API"
 country = "KR"
 venue = "COMBINED"
 currency = "KRW"
+# Orders state a currency and no country.
+countries = { KRW = "KR", USD = "US" }
 open = "09:00"
 close = "15:30"
 utc_offset = "+09:00"
@@ -80,14 +82,15 @@ doc = "보유 주식 조회"
 method = "GET"
 path = "/api/v1/holdings"
 headers = { X-Tossinvest-Account = "{option.account}" }
-response.result.items = { symbol = "symbol", name = "name", quantity = "quantity", averagePurchasePrice = "average_price", lastPrice = "last_price", "marketValue.amount" = "market_value", "profitLoss.amount" = "profit_loss" }
+response.result.items = { symbol = "symbol", name = "name", quantity = "quantity", averagePurchasePrice = "average_price", lastPrice = "last_price", "marketValue.amount" = "market_value", "profitLoss.amount" = "profit_loss", "marketValue.purchaseAmount" = "purchase_value", "profitLoss.rate" = "return", marketCountry = "country", currency = "currency" }
+totals = { KRW = { purchase_value = "result.totalPurchaseAmount.krw", market_value = "result.marketValue.amount.krw", profit_loss = "result.profitLoss.amount.krw" }, USD = { purchase_value = "result.totalPurchaseAmount.usd", market_value = "result.marketValue.amount.usd", profit_loss = "result.profitLoss.amount.usd" } }
 
 [instrument]
 doc = "종목 기본 정보 조회"
 method = "GET"
 path = "/api/v1/stocks"
 request = { symbols = "{symbol}" }
-response."result.0" = { symbol = "symbol", name = "name" }
+response."result.0" = { symbol = "symbol", name = "name", englishName = "english_name", isinCode = "isin", market = "segment", securityType = "security_type", status = "listing" }
 
 [buying_power]
 doc = "매수 가능 금액 조회"
@@ -131,7 +134,7 @@ method = "GET"
 path = "/api/v1/orders"
 headers = { X-Tossinvest-Account = "{option.account}" }
 request = { status = "OPEN" }
-response.result.orders = { orderId = "order_id", symbol = "symbol", side = "side", orderType = "order_type", timeInForce = "time_in_force", status = "status", price = "price", quantity = "quantity", "execution.filledQuantity" = "filled", "execution.averageFilledPrice" = "average_price", orderedAt = "ordered_at RFC 3339" }
+response.result.orders = { orderId = "order_id", symbol = "symbol", side = "side", orderType = "order_type", timeInForce = ["time_in_force", "session"], status = "status", price = "price", quantity = "quantity", "execution.filledQuantity" = "filled", "execution.averageFilledPrice" = "average_price", orderedAt = "ordered_at RFC 3339", orderAmount = "amount", canceledAt = "canceled_at RFC 3339", "execution.filledAmount" = "filled_amount", "execution.commission" = "commission", "execution.tax" = "tax", "execution.filledAt" = "filled_at RFC 3339", currency = "currency" }
 
 # CLOSED lists ended orders, as the built-in's history does.
 [order_history]
@@ -141,11 +144,13 @@ path = "/api/v1/orders"
 headers = { X-Tossinvest-Account = "{option.account}" }
 paging = "orders"
 request = { status = "CLOSED", from = "{from YYYY-MM-DD}", to = "{to YYYY-MM-DD}" }
-response.result.orders = { orderId = "order_id", symbol = "symbol", side = "side", orderType = "order_type", timeInForce = "time_in_force", status = "status", price = "price", quantity = "quantity", "execution.filledQuantity" = "filled", "execution.averageFilledPrice" = "average_price", orderedAt = "ordered_at RFC 3339" }
+response.result.orders = { orderId = "order_id", symbol = "symbol", side = "side", orderType = "order_type", timeInForce = ["time_in_force", "session"], status = "status", price = "price", quantity = "quantity", "execution.filledQuantity" = "filled", "execution.averageFilledPrice" = "average_price", orderedAt = "ordered_at RFC 3339", orderAmount = "amount", canceledAt = "canceled_at RFC 3339", "execution.filledAmount" = "filled_amount", "execution.commission" = "commission", "execution.tax" = "tax", "execution.filledAt" = "filled_at RFC 3339", currency = "currency" }
 
 [values]
 side = { BUY = "buy", SELL = "sell" }
 orderType = { LIMIT = "limit", MARKET = "market" }
-timeInForce = { DAY = "day", CLS = { read = "day" }, OPG = { read = "day" } }
+timeInForce = { DAY = "day", CLS = { read = "day, closing auction" }, OPG = { read = "day, opening auction" } }
+securityType = { STOCK = "stock", FOREIGN_STOCK = "foreign stock", DEPOSITARY_RECEIPT = "depositary receipt", INFRASTRUCTURE_FUND = "infrastructure fund", REIT = "reit", ETF = "etf", FOREIGN_ETF = "foreign etf", ETN = "etn", STOCK_WARRANTS = "stock warrant" }
+"instrument.status" = { SCHEDULED = "scheduled", ACTIVE = "active", DELISTED = "delisted" }
 adjusted = { "true" = "adjusted", "false" = "unadjusted" }
 status = { PENDING = "open", PENDING_CANCEL = "cancel pending", PENDING_REPLACE = "replace pending", PARTIAL_FILLED = "partially filled", FILLED = "filled", CANCELED = "canceled", REJECTED = "rejected", REPLACED = "replaced", CANCEL_REJECTED = "cancel rejected", REPLACE_REJECTED = "replace rejected" }

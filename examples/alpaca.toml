@@ -81,14 +81,15 @@ require = { asset_class = { is = "text" } }
 keep = { asset_class = "us_equity" }
 fail = [{ side = "short" }, { side = { is = "absent" } }]
 unique = "symbol"
-response = { symbol = "symbol", qty = "quantity", qty_available = "sellable", avg_entry_price = "average_price", current_price = "last_price", market_value = "market_value", unrealized_pl = "profit_loss" }
+response = { symbol = "symbol", qty = "quantity", qty_available = "sellable", avg_entry_price = "average_price", current_price = "last_price", market_value = "market_value", unrealized_pl = "profit_loss", cost_basis = "purchase_value", unrealized_plpc = "return" }
 
 [instrument]
 doc = "Get an Asset by ID or Symbol"
 method = "GET"
 path = "/v2/assets/{symbol_or_asset_id}"
 request = { symbol_or_asset_id = "{symbol}" }
-response = { symbol = "symbol", name = "name" }
+response = { symbol = "symbol", name = ["name", "english_name"], exchange = "segment" }
+constant = { listing = "active" }
 
 [place]
 doc = "Create an Order"
@@ -150,7 +151,9 @@ require = [{ asset_class = { is = "text" } }, { order_class = "mleg" }]
 keep = { asset_class = "us_equity" }
 unique = "order_id"
 request = { status = "open", limit = "500", direction = "asc" }
-response = { id = "order_id", symbol = "symbol", side = "side", type = "order_type", time_in_force = "time_in_force", status = "status", limit_price = "price", qty = "quantity", filled_qty = "filled", filled_avg_price = "average_price", submitted_at = "ordered_at RFC 3339" }
+response = { id = "order_id", symbol = "symbol", side = "side", type = "order_type", time_in_force = "time_in_force", status = "status", limit_price = "price", qty = "quantity", filled_qty = "filled", filled_avg_price = "average_price", submitted_at = "ordered_at RFC 3339", stop_price = "trigger_price", canceled_at = "canceled_at RFC 3339", filled_at = "filled_at RFC 3339", extended_hours = "session" }
+# A session is regular unless extended_hours is true.
+constant = { session = "regular" }
 
 [order_history]
 doc = "Get All Orders"
@@ -161,13 +164,16 @@ require = [{ asset_class = { is = "text" } }, { order_class = "mleg" }]
 keep = { asset_class = "us_equity" }
 unique = "order_id"
 request = { status = "all", direction = "desc", limit = "500", after = "{from start - 1s RFC 3339}", until = "{to end RFC 3339}" }
-response = { id = "order_id", symbol = "symbol", side = "side", type = "order_type", time_in_force = "time_in_force", status = "status", limit_price = "price", qty = "quantity", filled_qty = "filled", filled_avg_price = "average_price", submitted_at = "ordered_at RFC 3339" }
+response = { id = "order_id", symbol = "symbol", side = "side", type = "order_type", time_in_force = "time_in_force", status = "status", limit_price = "price", qty = "quantity", filled_qty = "filled", filled_avg_price = "average_price", submitted_at = "ordered_at RFC 3339", stop_price = "trigger_price", canceled_at = "canceled_at RFC 3339", filled_at = "filled_at RFC 3339", extended_hours = "session" }
+# A session is regular unless extended_hours is true.
+constant = { session = "regular" }
 
 [values]
 timeframe = { 1Min = "1m", 5Min = "5m", 15Min = "15m", 30Min = "30m", 1Hour = "1h", 1Day = "1d" }
 adjustment = { all = "adjusted", raw = "unadjusted" }
 type = { limit = "limit", market = "market", stop_limit = { read = "stop limit" } }
 time_in_force = { day = "day", ioc = "ioc", fok = "fok" }
+extended_hours = { "false" = { read = "regular" } }
 
 [values.status]
 new = "open"

@@ -65,7 +65,7 @@ method = "POST"
 path = "/api/dostk/mrkcond"
 headers = { api-id = "ka10007" }
 request = { stk_cd = "{symbol}" }
-response = { cur_prc = "price unsigned", trde_qty = "volume unsigned", date = "date YYYYMMDD", tm = "time HHmmss" }
+response = { cur_prc = "price unsigned", trde_qty = "volume unsigned", date = "date YYYYMMDD", tm = "time HHmmss", sel_1bid = "ask unsigned", sel_1bid_req = "ask_quantity unsigned", buy_1bid = "bid unsigned", buy_1bid_req = "bid_quantity unsigned" }
 
 [bars]
 doc = "ka10081"
@@ -89,7 +89,9 @@ path = "/api/dostk/acnt"
 paging = "cont"
 headers = { api-id = "kt00018" }
 request = { qry_tp = "1", dmst_stex_tp = "KRX" }
-response.acnt_evlt_remn_indv_tot = { stk_cd = "symbol from A{}", stk_nm = "name", rmnd_qty = "quantity unsigned", trde_able_qty = "sellable unsigned", pur_pric = "average_price unsigned", cur_prc = "last_price unsigned", evlt_amt = "market_value unsigned", evltv_prft = "profit_loss" }
+response.acnt_evlt_remn_indv_tot = { stk_cd = "symbol from A{}", stk_nm = "name", rmnd_qty = "quantity unsigned", trde_able_qty = "sellable unsigned", pur_pric = "average_price unsigned", cur_prc = "last_price unsigned", evlt_amt = "market_value unsigned", evltv_prft = "profit_loss", pur_amt = "purchase_value unsigned", prft_rt = "return percent" }
+# Recorded: the built-in reads an absent total as zero.
+totals = { KRW = { purchase_value = "tot_pur_amt", market_value = "tot_evlt_amt", profit_loss = "tot_evlt_pl" } }
 # The KRX login states the sellable quantity covers every share held.
 sellable = "whole holding"
 unique = "symbol"
@@ -101,7 +103,8 @@ method = "POST"
 path = "/api/dostk/stkinfo"
 headers = { api-id = "ka10100" }
 request = { stk_cd = "{symbol}" }
-response = { name = "name" }
+response = { name = "name", marketCode = "segment", auditInfo = "listing" }
+constant = { security_type = "stock" }
 
 [buying_power]
 doc = "kt00001"
@@ -151,7 +154,7 @@ path = "/api/dostk/acnt"
 paging = "cont"
 headers = { api-id = "ka10075" }
 request = { all_stk_tp = "0", trde_tp = "0", stk_cd = "", stex_tp = "0" }
-response.oso = { ord_no = "order_id", stk_cd = "symbol from A{}", stk_nm = "name", io_tp_nm = "side", trde_tp = ["order_type", "time_in_force"], ord_stt = "status", ord_qty = "quantity unsigned", ord_pric = "price unsigned unless 0", cntr_qty = "filled unsigned", oso_qty = "remaining unsigned", tm = "time HHmmss" }
+response.oso = { ord_no = "order_id", stk_cd = "symbol from A{}", stk_nm = "name", io_tp_nm = "side", trde_tp = ["order_type", "time_in_force", "session"], ord_stt = "status", ord_qty = "quantity unsigned", ord_pric = "price unsigned unless 0", cntr_qty = "filled unsigned", oso_qty = "remaining unsigned", tm = "time HHmmss", stop_pric = "trigger_price unsigned unless 0", stex_tp = "venue" }
 rows = "optional"
 # A positive oso_qty keeps an order open whatever ord_stt says.
 status = [{ ord_stt = ["체결", "취소"], compare = "remaining > 0, filled > 0", is = "partially filled" }, { ord_stt = ["체결", "취소"], compare = "remaining > 0", is = "open" }, { read = "ord_stt" }]
@@ -163,14 +166,18 @@ path = "/api/dostk/acnt"
 paging = "cont"
 headers = { api-id = "kt00007" }
 request = { ord_dt = "{from YYYYMMDD}", qry_tp = "1", stk_bond_tp = "1", sell_tp = "0", stk_cd = "", fr_ord_no = "", dmst_stex_tp = "%" }
-response.acnt_ord_cntr_prps_dtl = { ord_no = "order_id", stk_cd = "symbol from A{}", stk_nm = "name", io_tp_nm = "side", trde_tp = ["order_type", "time_in_force"], acpt_tp = "status", ord_qty = "quantity unsigned", ord_uv = "price unsigned unless 0", cntr_qty = "filled unsigned", ord_remnq = "remaining unsigned", cntr_uv = "average_price unsigned unless 0", ord_tm = "time HH:mm:ss" }
+response.acnt_ord_cntr_prps_dtl = { ord_no = "order_id", stk_cd = "symbol from A{}", stk_nm = "name", io_tp_nm = "side", trde_tp = ["order_type", "time_in_force", "session"], acpt_tp = "status", ord_qty = "quantity unsigned", ord_uv = "price unsigned unless 0", cntr_qty = "filled unsigned", ord_remnq = "remaining unsigned", cntr_uv = "average_price unsigned unless 0", ord_tm = "time HH:mm:ss", cond_uv = "trigger_price unsigned unless 0", dmst_stex_tp = "venue" }
 rows = "optional"
 max_days = 1
 status = [{ mdfy_cncl = "취소확인", is = "canceled" }, { mdfy_cncl = "정정확인", is = "replaced" }, { compare = "filled > 0, remaining = 0", is = "filled" }, { compare = "filled > 0", is = "partially filled" }, { read = "acpt_tp" }]
 
 [values]
 upd_stkpc_tp = { "1" = "adjusted", "0" = "unadjusted" }
-dmst_stex_tp = { KRX = "KRX", NXT = "NXT", SOR = "COMBINED" }
+dmst_stex_tp = { KRX = "KRX", NXT = "NXT", SOR = "COMBINED", "1" = { read = "KRX" }, "2" = { read = "NXT" }, "0" = { read = "COMBINED" } }
+# Recorded: the built-in reads sor_yn=Y as COMBINED before stex_tp.
+stex_tp = { "0" = "COMBINED", "1" = "KRX", "2" = "NXT", SOR = "COMBINED", KRX = "KRX", NXT = "NXT" }
+marketCode = { "0" = "KOSPI", "10" = "KOSDAQ" }
+auditInfo = { "정상" = "active", "관리종목" = "active", "거래정지" = "active", "단기과열" = "active", "투자주의" = "active", "투자경고" = "active", "투자주의환기종목" = "active" }
 io_tp_nm = { contains = { "매수" = "buy", "매도" = "sell" } }
 ord_stt = { "접수" = "open", "확인" = "open", "체결" = "filled", "취소" = "canceled" }
 acpt_tp = { "접수" = "open", "확인" = "open", "체결" = "filled", "취소" = "canceled" }
@@ -201,3 +208,9 @@ acpt_tp = { "접수" = "open", "확인" = "open", "체결" = "filled", "취소" 
 "중간가(IOC)" = { read = "mid price ioc" }
 "중간가(FOK)" = { read = "mid price fok" }
 "스톱지정가" = { read = "stop limit day" }
+"장시작전시간외" = { read = "closing price day, pre market" }
+"장마감후시간외" = { read = "closing price day, after hours" }
+"보통(GTP)" = { read = "limit day, gtp" }
+"최유리(GTP)" = { read = "best limit day, gtp" }
+"최우선(GTP)" = { read = "primary limit day, gtp" }
+"시간외단일가" = { read = "limit day, after hours auction" }

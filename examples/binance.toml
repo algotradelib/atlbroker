@@ -76,7 +76,8 @@ path = "/api/v3/exchangeInfo"
 signed = false
 no_match = "fail"
 request = { symbol = "{symbol}" }
-response."symbols[first symbol={symbol}]" = { symbol = "symbol", "filters[last filterType=LOT_SIZE]" = { stepSize = "lot" }, "filters[last filterType=PRICE_FILTER]" = { tickSize = "tick" } }
+response."symbols[first symbol={symbol}]" = { symbol = "symbol", baseAsset = "english_name", status = "listing", "filters[last filterType=LOT_SIZE]" = { stepSize = "lot" }, "filters[last filterType=PRICE_FILTER]" = { tickSize = "tick" } }
+constant = { segment = "BINANCE", security_type = "crypto" }
 
 [buying_power]
 doc = "Account information"
@@ -129,12 +130,16 @@ headers = { X-MBX-APIKEY = "{login.api_key}" }
 request = { timestamp = "{now epoch ms}" }
 unique = "reference"
 keep = { symbol = "valid" }
-response = { symbol = "symbol", orderId = "order_id", side = "side", type = "order_type", timeInForce = "time_in_force", status = "status", origQty = "quantity", price = "price unless 0", executedQty = "filled", time = "ordered_at epoch ms" }
+response = { symbol = "symbol", orderId = "order_id", side = "side", type = "order_type", timeInForce = "time_in_force", status = "status", origQty = "quantity", price = "price unless 0", executedQty = "filled", cummulativeQuoteQty = "filled_amount required", time = "ordered_at epoch ms" }
+constant = { session = "regular" }
+# A negative cummulativeQuoteQty is no figure.
+average = 8
 
 [order_history]
 incomplete = "Binance's order history is asked per symbol"
 
 [values]
+"instrument.status" = { TRADING = "active" }
 side = { BUY = "buy", SELL = "sell" }
 type = { LIMIT = "limit", MARKET = "market" }
 timeInForce = { GTC = ["day", "gtc"], IOC = "ioc", FOK = { read = "fok" } }

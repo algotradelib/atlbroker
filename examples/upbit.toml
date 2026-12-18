@@ -90,7 +90,8 @@ path = "/v1/market/all"
 signed = false
 no_match = "not_listed"
 request = { is_details = "true" }
-response."[first market={symbol}]" = { market = "symbol", korean_name = "name" }
+response."[first market={symbol}]" = { market = "symbol", korean_name = "name", english_name = "english_name" }
+constant = { segment = "UPBIT", security_type = "crypto", listing = "active" }
 
 [buying_power]
 doc = "포켓 잔고 조회"
@@ -138,7 +139,10 @@ method = "GET"
 path = "/v1/orders/open"
 paging = "pages"
 request = { "states[]" = ["wait", "watch"], page = "1", limit = "100" }
-response = { uuid = "order_id", market = "symbol", side = "side", ord_type = "order_type", time_in_force = "time_in_force", state = "status", volume = "quantity or filled", price = ["price unless ord_type=price", "amount when ord_type=price"], executed_volume = "filled", created_at = "ordered_at RFC 3339" }
+response = { uuid = "order_id", market = "symbol", side = "side", ord_type = "order_type", time_in_force = "time_in_force", state = "status", volume = "quantity or filled", price = ["price unless ord_type=price", "amount when ord_type=price"], executed_volume = "filled", executed_funds = "filled_amount", paid_fee = "commission", created_at = "ordered_at RFC 3339" }
+constant = { session = "regular" }
+# Recorded: the built-in falls back to the sum of the row's trades' funds.
+average = 8
 unique = "order_id"
 keep = { symbol = "valid" }
 status = [{ state = ["wait", "watch"], compare = "filled > 0", is = "partially filled" }, { read = "state" }]
@@ -150,7 +154,10 @@ path = "/v1/orders/closed"
 paging = "full"
 require = { state = ["done", "cancel"] }
 request = { start_time = "{from start epoch ms}", end_time = "{to end - 1ms epoch ms}", limit = "100", order_by = "desc" }
-response = { uuid = "order_id", market = "symbol", side = "side", ord_type = "order_type", time_in_force = "time_in_force", state = "status", volume = "quantity or filled", price = ["price unless ord_type=price", "amount when ord_type=price"], executed_volume = "filled", created_at = "ordered_at RFC 3339" }
+response = { uuid = "order_id", market = "symbol", side = "side", ord_type = "order_type", time_in_force = "time_in_force", state = "status", volume = "quantity or filled", price = ["price unless ord_type=price", "amount when ord_type=price"], executed_volume = "filled", executed_funds = "filled_amount", paid_fee = "commission", created_at = "ordered_at RFC 3339" }
+constant = { session = "regular" }
+# Recorded: the built-in falls back to the sum of the row's trades' funds.
+average = 8
 unique = "order_id"
 keep = { symbol = "valid" }
 max_days = 7
