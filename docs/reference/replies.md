@@ -101,7 +101,7 @@ A row's `country`, `KR` or `US`, or without it its `currency`'s in `[market]`'s 
 A row's `currency` prices its amounts; without it they are in `[market]`'s.
 A holding's purchase value is `purchase_value`, or where the reply states none and reads `average_price`, the average times the quantity.
 A quote's top of book is read where it reads `bid` or `ask`.
-An instrument's price rule under `price_rule = "krx"` is the KRX table for the type it reads, the stock table where it reads none.
+An instrument's price rule under `price_rule = "krx"` is the KRX table for the type it reads; an instrument that states no type has no grid, as in the KIS and Kiwoom built-ins.
 
 A reply field read as `side`, `order_type`, `time_in_force`, `status`, `session`, `venue`, `security_type` or `listing` goes through the field's [value table](calls.md#value-tables), if it has one, whose words are of that kind.
 A status is one of `open`, `partially filled`, `filled`, `canceled`, `rejected`, `expired`, `cancel pending`, `replace pending`, `replaced`, `cancel rejected` and `replace rejected`.
