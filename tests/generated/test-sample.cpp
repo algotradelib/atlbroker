@@ -471,6 +471,7 @@ TEST_CASE("an unmapped order type is refused before dispatch", "[before dispatch
   auto client = variant_client(script);
   const auto result = client->place(order("AAPL", atl::OrderSide::BUY, atl::OrderType::MARKET, "1", std::nullopt));
   CHECK(outcome(result) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(result.error().broker_code_ == "order_unsupported");
   CHECK(script->sent_.empty());
   CHECK(script->tokens_ == 0);
 }
@@ -480,7 +481,9 @@ TEST_CASE("an unmapped time in force is refused before dispatch", "[before dispa
   auto client = sample_client(script);
   auto lasting = buy();
   lasting.time_in_force_ = atl::TimeInForce::FILL_OR_KILL;
-  CHECK(outcome(client->place(lasting)) == SendOutcome::REFUSED_LOCALLY);
+  const auto result = client->place(lasting);
+  CHECK(outcome(result) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(result.error().broker_code_ == "order_unsupported");
   CHECK(script->sent_.empty());
   CHECK(script->tokens_ == 0);
 }
@@ -490,6 +493,7 @@ TEST_CASE("an unmapped side is refused before dispatch", "[before dispatch]") {
   auto client = variant_client(script);
   const auto result = client->place(order("AAPL", atl::OrderSide::SELL, atl::OrderType::LIMIT, "1", "100"));
   CHECK(outcome(result) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(result.error().broker_code_ == "order_unsupported");
   CHECK(script->sent_.empty());
   CHECK(script->tokens_ == 0);
 }

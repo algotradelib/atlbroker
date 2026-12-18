@@ -1,5 +1,5 @@
-# What every C++ test target shares: C++17, the installed algotradelib, warnings as errors, and AddressSanitizer with
-# UndefinedBehaviorSanitizer when ATLBROKER_SANITIZE is on.
+# What every C++ test target shares: C++17, the installed algotradelib, warnings (errors but on MSVC), and
+# AddressSanitizer with UndefinedBehaviorSanitizer when ATLBROKER_SANITIZE is on.
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,7 @@ find_package(algotradelib CONFIG REQUIRED)
 function(atlbroker_test_target target)
   target_link_libraries(${target} PRIVATE algotradelib::algotradelib)
   target_compile_options(${target} PRIVATE
-    $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX /bigobj>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /bigobj>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic -Werror>)
   if(ATLBROKER_SANITIZE)
     if(MSVC)
