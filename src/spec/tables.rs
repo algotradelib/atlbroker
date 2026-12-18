@@ -305,5 +305,7 @@ mod tests {
     fn a_table_holds_words_of_its_use() {
         let text = sample_with("SELL = \"sell\"", "SELL = \"short\"");
         assert_eq!(codes(&text), [Code::UnknownWord]);
+        assert_eq!(codes(&sample_with("D = \"1d\"", "D = \"1x\"")), [Code::UnknownWord]);
+        assert_eq!(codes(&sample_with("adj = { Y", "adjust = { Y")), [Code::UnknownName]);
     }
 }

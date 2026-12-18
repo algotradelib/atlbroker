@@ -103,6 +103,7 @@ side = { BUY = "buy", SELL = "sell" }
 ord_type = { "00" = "limit", "01" = "market" }
 ```
 
+Each table belongs to a field that sends or reads through it.
 A request field or header whose template sends `{side}`, `{order_type}`, `{time_in_force}`, `{interval}`, `{adjusted}` or `{venue}` sends the code its table gives for the word; with no table it sends the word itself.
 A placement accepts only the order types, times in force and sides its tables map, so each of them goes through one table in a call, or through tables of the same words.
 

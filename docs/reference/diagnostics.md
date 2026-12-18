@@ -32,11 +32,12 @@ A value outside its choices, such as a method or a country.
 
 ### `bad-value`
 
-A value of the right type in the wrong form, such as a time, a URL or a name.
+A value of the right type in the wrong form, such as a time, a URL, a name, a body on a GET, or a brace in a condition.
 
 ### `unknown-name`
 
 A name that is not declared: a host, a paging rule, a login field, an option, a request field in a path, an environment no host serves, or `{token}` without `[token]`.
+Also a value table that no field sends or reads through.
 
 ### `no-daily-bars`
 

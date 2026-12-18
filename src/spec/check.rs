@@ -61,10 +61,23 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
             }
         }
         words(spec, call, &mut seen, &mut err);
+        tables(spec, call, &mut seen, &mut err);
         if call.op.is_some_and(Op::is_order) {
             bindings(spec, call, &mut err);
-            tables(spec, call, &mut seen, &mut err);
             outcomes(spec, call, &mut err);
+        }
+    }
+    for t in &spec.values {
+        if !seen.contains(&t.field) {
+            err(
+                Code::UnknownName,
+                format!(
+                    "no field sends or reads `{}` through a value table: name the table after the field",
+                    t.field
+                ),
+                t.span,
+                "an unused table",
+            );
         }
     }
     for op in Op::ALL {
@@ -303,9 +316,18 @@ fn limit_orders(spec: &Spec, call: &Call) -> bool {
     })
 }
 
-/// Each of side, order type and time in force goes through one value table, so the orders a call accepts are clear.
+/// The tables a call sends through hold words of their kind; side, order type and time in force go through one table
+/// each, so the orders a call accepts are clear.
 fn tables(spec: &Spec, call: &Call, seen: &mut Vec<String>, err: &mut Err) {
-    for kind_name in [Name::Side, Name::OrderType, Name::TimeInForce, Name::Venue] {
+    let kinds = [
+        Name::Side,
+        Name::OrderType,
+        Name::TimeInForce,
+        Name::Venue,
+        Name::Interval,
+        Name::Adjusted,
+    ];
+    for kind_name in kinds {
         let kind = kind_name.table_kind().unwrap_or_default();
         let mut first: Option<(&str, Vec<&str>)> = None;
         for f in call.request.iter().chain(&call.headers) {
@@ -326,15 +348,19 @@ fn tables(spec: &Spec, call: &Call, seen: &mut Vec<String>, err: &mut Err) {
             words.dedup();
             match &first {
                 None => first = Some((&f.name, words)),
-                Some((other, before)) if *before != words && kind_name != Name::Venue => err(
-                    Code::TwoTables,
-                    format!(
-                        "{} sends `{{{}}}` in `{other}` and in `{}` through tables of different words: the orders it accepts would depend on which one is read",
-                        call.section, ph.text, f.name
-                    ),
-                    f.span,
-                    "a second table",
-                ),
+                Some((other, before))
+                    if *before != words && matches!(kind_name, Name::Side | Name::OrderType | Name::TimeInForce) =>
+                {
+                    err(
+                        Code::TwoTables,
+                        format!(
+                            "{} sends `{{{}}}` in `{other}` and in `{}` through tables of different words: the orders it accepts would depend on which one is read",
+                            call.section, ph.text, f.name
+                        ),
+                        f.span,
+                        "a second table",
+                    )
+                }
                 _ => {}
             }
         }

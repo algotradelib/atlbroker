@@ -183,6 +183,15 @@ impl Reader<'_> {
             );
             return None;
         }
+        if text.contains(['{', '}']) {
+            self.error(
+                Code::BadValue,
+                "a condition holds the reply's text as written, not a template: list the codes or the texts the document gives",
+                node.span,
+                "a brace",
+            );
+            return None;
+        }
         if !status {
             return Some(Lit::Text(text));
         }
@@ -343,6 +352,8 @@ mod tests {
     fn a_wildcard_is_refused() {
         let text = sample_with("status = 400, code = [\"E1001\"]", "status = 400, code = \"*\"");
         assert_eq!(codes(&text), [Code::Wildcard]);
+        let text = sample_with("code = [\"E1001\"]", "message = \"{any text}\"");
+        assert_eq!(codes(&text), [Code::BadValue]);
     }
 
     #[test]

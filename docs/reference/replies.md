@@ -42,6 +42,7 @@ ok = { status = "2xx", return_code = 0 }
 A value may differ by environment, as a table by `real` and `demo`.
 A value is compared as text, so `0` and `"0"` are the same.
 There is no wildcard: a value such as `"*"` would also stand for a reply that lacks the field, so a condition lists the values the document gives.
+A value is the reply's text as written, never a template, so it holds no brace.
 
 ## Words
 

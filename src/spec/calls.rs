@@ -207,9 +207,6 @@ impl Reader<'_> {
                             None
                         }
                     });
-                    if body.is_some_and(|b| b != Body::Query) && call.method == Method::Get {
-                        self.error(Code::BadValue, "a GET request has no body", e.value.span, "here");
-                    }
                 }
                 "response" => call.response = self.mapping(&e.value, &format!("{}.response", entry.key), op),
                 "paging" => call.paging = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
@@ -228,6 +225,13 @@ impl Reader<'_> {
                 }
                 _ => {}
             }
+        }
+        if body.is_some_and(|b| b != Body::Query) && call.method == Method::Get {
+            let at = entries
+                .iter()
+                .find(|e| e.key == "body")
+                .map_or(entry.key_span, |e| e.value.span);
+            self.error(Code::BadValue, "a GET request has no body", at, "here");
         }
         call.body = body.unwrap_or(match call.method {
             Method::Get | Method::Delete => Body::Query,
@@ -395,6 +399,20 @@ mod tests {
     fn an_order_is_never_get() {
         let text = sample_with("method = \"DELETE\"", "method = \"GET\"");
         assert_eq!(codes(&text), [Code::UnsafeMethod]);
+    }
+
+    #[test]
+    fn a_body_goes_with_any_key_order() {
+        let text = sample_with(
+            "method = \"POST\"\npath = \"/oauth/token\"\nbody = \"form\"",
+            "body = \"form\"\nmethod = \"POST\"\npath = \"/oauth/token\"",
+        );
+        assert!(codes(&text).is_empty());
+        let text = sample_with(
+            "method = \"POST\"\npath = \"/oauth/token\"",
+            "method = \"GET\"\npath = \"/oauth/token\"",
+        );
+        assert_eq!(codes(&text), [Code::BadValue]);
     }
 
     #[test]
