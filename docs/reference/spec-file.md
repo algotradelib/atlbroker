@@ -95,7 +95,7 @@ The call that gets a token, a section as the operations' are ([Calls](calls.md))
 Its templates may use `{login.NAME}` and `{option.NAME}`; its reply reads `token`, and may read `expires_in` (seconds) and `expires_at` with a format.
 Other calls send the token as `{token}`.
 A token reply is a success with a 2xx status, its own `ok` if it has one, and a token; `[response]` is not read for it.
-A token is asked for again 60 seconds before it expires, and after a read is refused as `unauthorized`.
+A token is asked for again five minutes before it expires, and after a read is refused as `unauthorized`.
 When it cannot be had, the call that needed it is not sent.
 
 ```toml

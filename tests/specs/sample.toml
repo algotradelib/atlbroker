@@ -82,6 +82,7 @@ response.data.rows = { day = "date YYYYMMDD", hm = "time HHmm", o = "open", h = 
 method = "GET"
 path = "/v1/accounts/{account}/holdings"
 paging = "cont"
+sellable = "whole holding"
 request = { account = "{login.account_number}" }
 response.data.rows = { code = "symbol", qty = "quantity", sellable = "sellable", avg = "average_price" }
 

@@ -163,6 +163,7 @@ fn generated_headers() {
         "side = { BUY = \"buy\", SELL = \"sell\" }",
         "side = { BUY = \"buy\" }",
     );
+    variant = edit(&variant, "sellable = \"whole holding\"\n", "");
     variant = section(
         &variant,
         "order_history",
@@ -183,6 +184,11 @@ fn generated_headers() {
     );
     edge = edit(&edge, "qty = \"0\" }\n", "qty = \"0\" }\nok = { status = \"2xx\" }\n");
     edge = edit(&edge, "too_late = { status = 200,", "too_late = { status = 409,");
+    edge = edit(
+        &edge,
+        "account = \"{login.account_number}\", from = ",
+        "account = \"{login.account_number}\", cursor = \"\", from = ",
+    );
     generate(&out, "edge", &edge, &[]);
     let omitted = edit(&sample, "name = \"sample\"", "name = \"omitted\"");
     let omitted = edit(

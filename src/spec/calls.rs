@@ -88,6 +88,8 @@ pub struct Call {
     pub ok: Option<Pred>,
     pub refused: Vec<Refusal>,
     pub incomplete: Option<String>,
+    /// Holdings: `sellable = "whole holding"`.
+    pub whole_holding: bool,
 }
 
 impl Call {
@@ -117,6 +119,9 @@ impl Reader<'_> {
         if op.is_some_and(Op::is_listing) {
             known.push("incomplete");
         }
+        if op == Some(Op::Holdings) {
+            known.push("sellable");
+        }
         let mut call = Call {
             op,
             section: section.clone(),
@@ -133,6 +138,7 @@ impl Reader<'_> {
             ok: None,
             refused: vec![],
             incomplete: None,
+            whole_holding: false,
         };
         let Some(entries) = self.table(&entry.value, &entry.key, &known) else {
             return call;
@@ -232,6 +238,16 @@ impl Reader<'_> {
                 }
                 "response" => call.response = self.mapping(&e.value, &format!("{}.response", entry.key), op),
                 "paging" => call.paging = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
+                "sellable" => match self.str_of(&e.value, &what) {
+                    Some("whole holding") => call.whole_holding = true,
+                    Some(other) => self.error(
+                        Code::UnknownValue,
+                        format!("`sellable` is \"whole holding\", not `{other}`"),
+                        e.value.span,
+                        "here",
+                    ),
+                    None => {}
+                },
                 "ok" => call.ok = self.pred(&e.value, &what),
                 "refused" if sided => call.refused = self.refusals(&e.value, &format!("{}.refused", entry.key)),
                 "refused" => {
@@ -470,6 +486,12 @@ mod tests {
         assert_eq!(history.incomplete.as_deref(), Some("symbol required"));
         let text = text.replace("incomplete = ", "method = \"GET\"\nincomplete = ");
         assert_eq!(codes(&text), [Code::UnknownKey]);
+    }
+
+    #[test]
+    fn sellable_is_whole_holding_only() {
+        let text = sample_with("sellable = \"whole holding\"", "sellable = \"some\"");
+        assert_eq!(codes(&text), [Code::UnknownValue]);
     }
 
     #[test]

@@ -240,6 +240,8 @@ struct Call {
   std::optional<Pred> ok_;
   std::vector<Refusal> refused_;
   std::string incomplete_;
+  /** @brief Holdings: `sellable` covers the whole holding. */
+  bool whole_holding_{false};
 };
 
 /** @brief A host's URL, for an environment or all. */
@@ -576,8 +578,79 @@ inline Found find(const json::value* root, std::string_view path, const json::va
   return Found::VALUE;
 }
 
+/** @brief Whether a value is a JSON number with a fraction or an exponent, kept as its text by `parse_exact`. */
+inline bool fraction(const json::value& value) {
+  return value.is_string() && !value.as_string().empty() && value.as_string()[0] == '\xFF';
+}
+
+/** @brief A body's JSON with each fraction or exponent kept as its text, marked with a byte UTF-8 never holds. */
+inline std::optional<json::value> parse_exact(std::string_view body) {
+  boost::system::error_code failed;
+  auto typed = json::parse(body, failed);
+  if (failed) {
+    return std::nullopt;
+  }
+  std::string marked;
+  bool quoted = false;
+  for (std::size_t at = 0; at < body.size(); ++at) {
+    const char ch = body[at];
+    if (quoted) {
+      marked += ch;
+      if (ch == '\\') {
+        marked += body[++at];
+      }
+      quoted = ch != '"';
+    } else if (ch == '-' || (ch >= '0' && ch <= '9')) {
+      const auto end = std::min(body.find_first_not_of("0123456789+-.eE", at), body.size());
+      const auto number = body.substr(at, end - at);
+      const bool exact = number.find_first_of(".eE") != std::string_view::npos;
+      marked += exact ? "\"\xFF" : "";
+      marked += number;
+      marked += exact ? "\"" : "";
+      at = end - 1;
+    } else {
+      quoted = ch == '"';
+      marked += ch;
+    }
+  }
+  if (marked.size() == body.size()) {
+    return typed;
+  }
+  json::parse_options options;
+  options.allow_invalid_utf8 = true;
+  auto exact = json::parse(marked, failed, {}, options);
+  return failed ? std::nullopt : std::optional<json::value>(std::move(exact));
+}
+
+/** @brief A JSON number's text without its exponent: `1.5E-4` is `0.00015`. */
+inline std::string unexponent(const std::string& text) {
+  const auto e = text.find_first_of("eE");
+  if (e == std::string::npos) {
+    return text;
+  }
+  const std::string sign = text[0] == '-' ? "-" : "";
+  auto digits = text.substr(sign.size(), e - sign.size());
+  auto point = digits.find('.');
+  if (point == std::string::npos) {
+    point = digits.size();
+  } else {
+    digits.erase(point, 1);
+  }
+  const long shift = static_cast<long>(point) + std::stol(text.substr(e + 1));
+  if (shift < -40 || shift > 40) {
+    throw std::runtime_error("`" + text + "` is out of range");
+  }
+  digits.insert(0, static_cast<std::size_t>(shift < 1 ? 1 - shift : 0), '0');
+  const auto at = static_cast<std::size_t>(std::max(shift, 1L));
+  digits.resize(std::max(digits.size(), at), '0');
+  return sign + digits.substr(0, at) + "." + digits.substr(at);
+}
+
 /** @brief A value's text as written: a string, an integer or a boolean. */
 inline std::optional<std::string> text_of(const json::value& value) {
+  if (fraction(value)) {
+    return std::nullopt;
+  }
   if (value.is_string()) {
     return std::string(value.as_string());
   }
@@ -599,10 +672,8 @@ inline std::optional<atl::Decimal64> number_of(const json::value& value) {
     return std::nullopt;
   }
   std::string written;
-  if (value.is_double()) {
-    char buffer[40];
-    std::snprintf(buffer, sizeof buffer, "%.15g", value.as_double());
-    written = buffer;
+  if (fraction(value)) {
+    written = unexponent(std::string(value.as_string()).substr(1));
   } else if (value.is_string() || value.is_int64() || value.is_uint64()) {
     written = *text_of(value);
   } else {
@@ -660,13 +731,7 @@ struct Reply {
   const atl::network::HttpResponse& http_;
   std::optional<json::value> body_;
 
-  explicit Reply(const atl::network::HttpResponse& http) : http_(http) {
-    boost::system::error_code failed;
-    auto parsed = json::parse(http.body(), failed);
-    if (!failed) {
-      body_ = std::move(parsed);
-    }
-  }
+  explicit Reply(const atl::network::HttpResponse& http) : http_(http), body_(parse_exact(http.body())) {}
 
   int status() const {
     return static_cast<int>(http_.result_int());
@@ -987,7 +1052,9 @@ public:
         out.positions_.push_back(std::move(position));
         return false;
       });
-      out.sellable_basis_.coverage_ = atl::SellableBasis::Coverage::WHOLE_HOLDING;
+      if (call.whole_holding_) {
+        out.sellable_basis_.coverage_ = atl::SellableBasis::Coverage::WHOLE_HOLDING;
+      }
       out.sellable_basis_.resting_ = atl::SellableBasis::RestingTreatment::DEDUCT;
       out.received_at_ = now_();
       return out;
@@ -1021,14 +1088,16 @@ public:
         refuse("buying_power_unsupported", spec_->name_ + " gives no buying power");
       }
       const auto& call = *spec_->buying_power_;
+      const bool stated = find_word(call, "currency") != nullptr;
+      if (!stated && currency.str() != spec_->currency_) {
+        refuse("unsupported_currency", spec_->name_ + " gives buying power in " + spec_->currency_ + " only");
+      }
       Values values;
       values.text_[Name::CURRENCY] = currency.str();
       const auto http = read(call, values, {});
       const Reply reply(http);
-      const auto stated = text(call, reply.root(), "currency");
-      return atl::BuyingPower{
-        atl::Money{required(call, reply.root(), "cash"), stated ? atl::Currency(*stated) : currency}, now_()
-      };
+      const auto in = stated ? required_text(call, reply.root(), "currency") : spec_->currency_;
+      return atl::BuyingPower{atl::Money{required(call, reply.root(), "cash"), atl::Currency(in)}, now_()};
     });
   }
 
@@ -1339,10 +1408,16 @@ private:
       }
     }
     for (const auto& [name, sent] : extra) {
-      if (name.rfind("headers.", 0) == 0) {
-        request.headers_.emplace_back(name.substr(8), sent);
+      const bool header = name.rfind("headers.", 0) == 0;
+      auto& into = header ? request.headers_ : fields;
+      const auto key = header ? name.substr(8) : name;
+      const auto same = std::find_if(into.begin(), into.end(), [&](const auto& one) {
+        return header ? boost::beast::iequals(one.first, key) : one.first == key;
+      });
+      if (same == into.end()) {
+        into.emplace_back(key, sent);
       } else {
-        fields.emplace_back(name, sent);
+        same->second = sent;
       }
     }
     for (const auto& [name, sent] : request.headers_) {
@@ -1446,7 +1521,7 @@ private:
 
   /** Gets a token where the spec has one; any failure is before the call, so nothing of it was sent. */
   void ensure_token() {
-    if (!spec_->token_ || (token_ && (!expires_ || now_() + std::chrono::seconds(60) < *expires_))) {
+    if (!spec_->token_ || (token_ && (!expires_ || now_() + std::chrono::minutes(5) < *expires_))) {
       return;
     }
     const auto& call = *spec_->token_;
@@ -1560,7 +1635,7 @@ private:
       if (found == Found::LEFT) {
         return false;
       }
-      if (value->is_string()) {
+      if (value->is_string() && !fraction(*value)) {
         const std::string_view written(value->as_string());
         const bool zeros = !written.empty() && written.find_first_not_of('0') == std::string_view::npos;
         if (written.empty() || (ack.zero_ && zeros)) {
@@ -1569,7 +1644,7 @@ private:
         return false;
       }
       const bool zero = (value->is_int64() && value->as_int64() == 0) ||
-        (value->is_uint64() && value->as_uint64() == 0) || (value->is_double() && value->as_double() == 0.0);
+        (value->is_uint64() && value->as_uint64() == 0) || (fraction(*value) && number_of(*value)->coefficient() == 0);
       if (!(ack.zero_ && zero)) {
         return false;
       }
@@ -1586,10 +1661,19 @@ private:
     return nullptr;
   }
 
-  static std::optional<std::string> text(const Call& call, const json::value* root, std::string_view word) {
+  /** A word's field, or null where the reply lacks it. @throws std::runtime_error when its path leaves the reply. */
+  static const json::value* field(const Call& call, const json::value* root, std::string_view word) {
     const auto* found = find_word(call, word);
     const json::value* value = nullptr;
-    if (found == nullptr || find(root, found->path_, value) != Found::VALUE || value->is_null()) {
+    if (found != nullptr && find(root, found->path_, value) == Found::LEFT) {
+      throw std::runtime_error(std::string(word) + ": the reply is not what the spec reads");
+    }
+    return value;
+  }
+
+  static std::optional<std::string> text(const Call& call, const json::value* root, std::string_view word) {
+    const auto* value = field(call, root, word);
+    if (value == nullptr || value->is_null()) {
       return std::nullopt;
     }
     auto written = text_of(*value);
@@ -1608,12 +1692,8 @@ private:
   }
 
   static std::optional<atl::Decimal64> number(const Call& call, const json::value* root, std::string_view word) {
-    const auto* found = find_word(call, word);
-    const json::value* value = nullptr;
-    if (found == nullptr || find(root, found->path_, value) != Found::VALUE) {
-      return std::nullopt;
-    }
-    return number_of(*value);
+    const auto* value = field(call, root, word);
+    return value == nullptr ? std::nullopt : number_of(*value);
   }
 
   static atl::Decimal64 required(const Call& call, const json::value* root, std::string_view word) {

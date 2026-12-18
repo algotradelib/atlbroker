@@ -35,6 +35,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `refused` | place and cancel: the replies that prove a refusal |
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
+| `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished |
 
 A `json` body is an object of strings, in the order of `request`; a `query` or `form` body is percent-encoded.
 

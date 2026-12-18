@@ -55,6 +55,8 @@ response.output = { stck_prpr = "price", stck_cntg_hour = "time HHmmss" }
 
 A table under a field holds the fields of an object, or of each row when the field is an array; dotted keys reach further.
 A word that is a date or a time is followed by its [format](calls.md#formats).
+A word whose path goes through a value that is not an object, such as a list where the spec reads an object, fails the read.
+A number is read exactly as written, with its exponent if it has one, and never through binary floating point.
 
 | Section | Words (required in bold) |
 | --- | --- |
@@ -66,6 +68,8 @@ A word that is a date or a time is followed by its [format](calls.md#formats).
 | `[buying_power]` | **cash**, currency |
 | `[place]`, `[cancel]` | order_id, branch, symbol |
 | `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, filled, remaining, average_price, ordered_at, date, time |
+
+Buying power is in the currency its reply states where it reads `currency`, a reply without it failing; otherwise it is in `[market]`'s currency, and any other is refused before sending.
 
 The two listings also read every part of the order's reference, and so does `[place]`, but for `symbol` where it sends `{symbol}`.
 
@@ -148,6 +152,7 @@ carry = { "headers.next-key" = "headers.next-key" }
 | `max_pages` | the most pages a listing reads; 100 by default |
 
 `headers.NAME` names a header, in a request or a reply.
+A field sent on a page replaces the call's own field of that name, a header whatever its case.
 With `more`, only a value of `more` with what the next request needs goes on, and only a value of `last`, or a missing field with `absent = "last"`, ends the listing; any other value makes it incomplete.
 Only a missing field is absent: an object, an array, `null` or a path through a non-object makes the listing incomplete.
 Without `more`, a listing goes on while a carried field has a value and ends when none has.

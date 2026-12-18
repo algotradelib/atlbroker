@@ -106,6 +106,14 @@ struct Broker {
     return session_.holdings();
   }
 
+  auto instrument(const atl::InstrumentId& id) {
+    return session_.instrument(id);
+  }
+
+  auto buying_power(const atl::Currency& currency) {
+    return session_.buying_power(currency);
+  }
+
   auto working_orders() {
     return session_.working_orders();
   }
@@ -676,4 +684,72 @@ TEST_CASE("an order whose only side binding is left out is refused before dispat
   CHECK(result.error().broker_code_ == "order_unsupported");
   CHECK(script->sent_.empty());
   CHECK(script->tokens_ == 0);
+}
+
+TEST_CASE("a reply that is not the container the spec reads fails the read", "[replies]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, R"({"result":"0","data":[{"name":"Apple","lot":"1","tick":"0.01"}]})");
+  const auto instrument = client->instrument(atl::InstrumentId{atl::Country::US, atl::Venue::UNSPECIFIED, "AAPL"});
+  REQUIRE(!instrument);
+  CHECK(instrument.error().category_ == atl::ErrorCategory::PROTOCOL);
+}
+
+TEST_CASE("a carried field replaces the request field of its name", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = connect<Edge>(script);
+  script->add(200, page({}, R"("more":"Y","next":"c1",)"));
+  script->add(200, page({}, R"("more":"N",)"));
+  REQUIRE(client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2}));
+  REQUIRE(script->sent_.size() == 2);
+  CHECK(script->sent_[0].target_ == "/v1/orders/history?account=ACC&cursor=&from=20260302&to=20260302");
+  CHECK(script->sent_[1].target_ == "/v1/orders/history?account=ACC&cursor=c1&from=20260302&to=20260302");
+}
+
+TEST_CASE("buying power in a currency the spec does not price is refused before dispatch", "[before dispatch]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  const auto result = client->buying_power(atl::Currency("EUR"));
+  REQUIRE(!result);
+  CHECK(result.error().broker_code_ == "unsupported_currency");
+  CHECK(!result.error().reached_broker_);
+  CHECK(script->sent_.empty());
+  CHECK(script->tokens_ == 0);
+}
+
+TEST_CASE("numbers are read from their text", "[replies]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, R"({"result":"0","data":{"last":1234567.123456789,"vol":1.5E-4,"at":"2026-03-02T14:59:00Z"}})");
+  const auto quote = client->quote(atl::InstrumentId{atl::Country::US, atl::Venue::UNSPECIFIED, "AAPL"});
+  REQUIRE(quote);
+  CHECK(quote.value().last_price_ == atl::Decimal64::parse("1234567.123456789"));
+  CHECK(quote.value().volume_ == atl::Decimal64::parse("0.00015"));
+}
+
+TEST_CASE("holdings cover the whole holding only where the spec says so", "[holdings]") {
+  auto script = std::make_shared<Script>();
+  auto stating = sample_client(script);
+  auto silent = variant_client(script);
+  const std::string rows = R"({"result":"0","data":{"rows":[{"code":"AAPL","qty":"10","sellable":"10","avg":"100"}]}})";
+  script->add(200, rows);
+  script->add(200, rows);
+  const auto stated = stating->holdings();
+  const auto unstated = silent->holdings();
+  REQUIRE(stated);
+  REQUIRE(unstated);
+  using Coverage = atl::SellableBasis::Coverage;
+  CHECK(stated.value().sellable_basis_.coverage_ == Coverage::WHOLE_HOLDING);
+  CHECK(unstated.value().sellable_basis_.coverage_ == Coverage::UNESTABLISHED);
+}
+
+TEST_CASE("a token is renewed five minutes before it expires", "[before dispatch]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  for (const int after : {0, 3299, 3301}) {
+    script->now_ = noon() + std::chrono::seconds(after);
+    script->add(200, placed);
+    REQUIRE(client->place(buy()));
+  }
+  CHECK(script->tokens_ == 2);
 }

@@ -208,6 +208,9 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     if let Some(ok) = &c.ok {
         o.line(&format!("{at}.ok_ = {};", pred(spec, ok)));
     }
+    if c.whole_holding {
+        o.line(&format!("{at}.whole_holding_ = true;"));
+    }
     for r in &c.refused {
         let acks: Vec<String> = r
             .acknowledgement
