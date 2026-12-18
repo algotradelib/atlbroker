@@ -111,6 +111,14 @@ pub struct Call {
     pub newest_first: bool,
     /// Rows left out.
     pub skip: Option<Pred>,
+    /// Listings: only rows that hold are read; the others are skipped.
+    pub keep: Option<Pred>,
+    /// Listings: the word no two rows may share.
+    pub unique: Option<String>,
+    /// Listings: `rows = "optional"`, a reply without rows is an empty page.
+    pub rows_optional: bool,
+    /// Order history: the most dates one request covers.
+    pub max_days: Option<i64>,
     /// `signed = false`: a public call, never signed.
     pub unsigned: bool,
     /// Place and cancel: replies whose outcome is unknown, never a refusal.
@@ -192,8 +200,14 @@ impl Reader<'_> {
         if op == Some(Op::BuyingPower) {
             known.push("currencies");
         }
+        if op.is_some_and(Op::pages) {
+            known.extend(["skip", "keep", "unique", "rows"]);
+        }
+        if op == Some(Op::OrderHistory) {
+            known.push("max_days");
+        }
         if op == Some(Op::Bars) {
-            known.extend(["stamp", "in_progress", "adjusted", "order", "skip"]);
+            known.extend(["stamp", "in_progress", "adjusted", "order"]);
         }
         // A table named by an interval, an environment or `today` is a case: the call with its keys in place.
         let (cases, rest): (Vec<&Entry>, Vec<&Entry>) = entry
@@ -232,6 +246,10 @@ impl Reader<'_> {
             never_adjusted: false,
             newest_first: false,
             skip: None,
+            keep: None,
+            unique: None,
+            rows_optional: false,
+            max_days: None,
             unsigned: false,
             unknown: vec![],
             echo: vec![],
@@ -439,17 +457,42 @@ impl Reader<'_> {
                         "here",
                     ),
                 },
-                "skip" => {
-                    call.skip = self.pred(&e.value, &what);
-                    if let Some(c) = call.skip.iter().flat_map(|p| &p.conds).find(|c| c.key == "status") {
+                "skip" | "keep" => {
+                    let rule = self.pred(&e.value, &what);
+                    if let Some(c) = rule.iter().flat_map(|p| &p.conds).find(|c| c.key == "status") {
                         self.error(
                             Code::BadValue,
-                            "a skipped row is chosen by its fields, not a status",
+                            "a skipped or kept row is chosen by its fields, not a status",
                             c.span,
                             "here",
                         );
                     }
+                    if e.key == "skip" {
+                        call.skip = rule;
+                    } else {
+                        call.keep = rule;
+                    }
                 }
+                "unique" => call.unique = self.str_of(&e.value, &what).map(str::to_string),
+                "rows" => match self.str_of(&e.value, &what) {
+                    Some("optional") => call.rows_optional = true,
+                    Some(other) => self.error(
+                        Code::UnknownValue,
+                        format!("`rows` is \"optional\", not `{other}`"),
+                        e.value.span,
+                        "here",
+                    ),
+                    None => {}
+                },
+                "max_days" => match e.value.kind {
+                    Kind::Int(n) if n >= 1 => call.max_days = Some(n),
+                    _ => self.error(
+                        Code::BadValue,
+                        "`max_days` is a number of days, at least 1",
+                        e.value.span,
+                        "here",
+                    ),
+                },
                 "refused" if sided => call.refused = self.refusals(&e.value, &format!("{}.refused", entry.key)),
                 "unknown" => call.unknown = self.preds(&e.value, &what),
                 "echo" => {

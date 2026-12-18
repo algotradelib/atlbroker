@@ -104,8 +104,8 @@ A listed order carries:
 - its order type and its time in force, as their tables give them, otherwise unknown;
 - an unknown session, which the format does not read;
 - its status, unknown for a code its table does not hold; `expired` reads as canceled;
-- its filled quantity, `filled` or `quantity` less `remaining`, otherwise zero;
-- the time it was placed, from `ordered_at` or from `date` and `time`: a time alone is dated today and marked as assumed, and a date alone gives no time.
+- its filled quantity, `filled` or `quantity` less `remaining`, otherwise zero; `quantity or filled` reads the filled quantity as the quantity where the field is absent;
+- the time it was placed, from `ordered_at` or from `date` and `time`: a time alone is dated today and marked as assumed, or by the date asked in a history of one date, and a date alone gives no time.
 
 A field a listing cannot read fails the listing.
 

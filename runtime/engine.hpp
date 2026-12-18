@@ -72,6 +72,8 @@ enum class Format {
   RFC3339,
   EPOCH_S,
   EPOCH_MS,
+  /** @brief A listed order's quantity: the filled quantity where the field is absent. */
+  OR_FILLED,
   UNLESS_ZERO,
   /** @brief Absent where the row's field, before `=` in the pattern, is the text after it. */
   UNLESS_FIELD,
@@ -319,8 +321,15 @@ struct Call {
   bool drop_in_progress_{false};
   bool never_adjusted_{false};
   bool newest_first_{false};
-  /** @brief Rows left out. */
+  /** @brief Rows left out, and the only rows read. */
   std::optional<Pred> skip_;
+  std::optional<Pred> keep_;
+  /** @brief The word no two rows of a listing may share. */
+  std::string unique_;
+  /** @brief A reply without rows is an empty page. */
+  bool rows_optional_{false};
+  /** @brief Order history: the most dates one request covers; 0 for no limit. */
+  int max_days_{0};
   /** @brief A public call, never signed. */
   bool unsigned_{false};
 };
@@ -1281,9 +1290,6 @@ public:
       std::optional<std::chrono::system_clock::time_point> older;
       std::optional<std::string> currency;
       listing(call, values, [&](const json::value& row) {
-        if (call.skip_ && row_holds(*call.skip_, row)) {
-          return false;
-        }
         same_symbol(call, &row, query.instrument_.symbol_);
         if (find_word(call, "currency") != nullptr) {
           // A series has one currency: its first row's.
@@ -1519,6 +1525,16 @@ public:
     Values values;
     values.from_ = start;
     values.to_ = end;
+    const auto& call = chosen(spec_->order_history_, values);
+    if (
+      call.max_days_ > 0 &&
+      days_from_civil(end.year_, end.month_, end.day_) - days_from_civil(start.year_, start.month_, start.day_) >=
+        call.max_days_
+    ) {
+      return atl::Result<std::vector<atl::OrderSnapshot>>(atl::adapter::local_refusal(
+        "invalid_range", spec_->name_ + "'s order history covers at most " + std::to_string(call.max_days_) + " dates"
+      ));
+    }
     return orders(spec_->order_history_, values);
   }
 
@@ -2376,7 +2392,9 @@ private:
   }
 
   /** A stamp's instant: a date alone is its local midnight where `dates` says so, a time alone today's. */
-  std::optional<std::chrono::system_clock::time_point> moment(const Stamp& stamp, bool dates) const {
+  std::optional<std::chrono::system_clock::time_point> moment(
+    const Stamp& stamp, bool dates, std::optional<atl::Date> day = std::nullopt
+  ) const {
     if (stamp.instant_) {
       return stamp.instant_;
     }
@@ -2385,7 +2403,7 @@ private:
       return instant(*stamp.date_, stamp.millis_.value_or(0), offset(standard));
     }
     if (stamp.millis_) {
-      const auto today = local_date(now_(), offset(now_()));
+      const auto today = day ? *day : local_date(now_(), offset(now_()));
       return instant(today, *stamp.millis_, offset(instant(today, *stamp.millis_, spec_->utc_offset_)));
     }
     return std::nullopt;
@@ -2393,7 +2411,7 @@ private:
 
   /** The time a reply states: `ordered_at`, or `date` and `time`, each in its format. */
   std::optional<std::chrono::system_clock::time_point> when(
-    const Call& call, const json::value* root, bool* assumed = nullptr
+    const Call& call, const json::value* root, bool* assumed = nullptr, std::optional<atl::Date> day = std::nullopt
   ) const {
     Stamp stamp;
     for (const char* word : {"ordered_at", "date", "time"}) {
@@ -2411,12 +2429,12 @@ private:
       stamp.millis_ = stamp.millis_ ? stamp.millis_ : read.millis_;
     }
     if (assumed != nullptr) {
-      *assumed = !stamp.instant_ && !stamp.date_ && stamp.millis_;
+      *assumed = !stamp.instant_ && !stamp.date_ && stamp.millis_ && !day;
       if (!stamp.instant_ && stamp.date_ && !stamp.millis_) {
         return std::nullopt;
       }
     }
-    return moment(stamp, true);
+    return moment(stamp, true, day);
   }
 
   /** A reference from its parts, or none when a part is empty or holds a separator. */
@@ -2506,7 +2524,11 @@ private:
         order.time_in_force_ = lasting_of(word(call, row, "time_in_force").value_or(""));
         order.session_ = atl::OrderSession::UNKNOWN;
         order.status_ = status_of(word(call, row, "status").value_or(""));
-        order.quantity_ = required(call, &row, "quantity");
+        const auto* quantity = find_word(call, "quantity");
+        const auto stated = number(call, &row, "quantity");
+        order.quantity_ = stated || quantity == nullptr || quantity->format_ != Format::OR_FILLED ?
+          required(call, &row, "quantity") :
+          required(call, &row, "filled");
         order.price_ = number(call, &row, "price");
         order.currency_ = atl::Currency(spec_->currency_);
         if (const auto filled = number(call, &row, "filled")) {
@@ -2517,7 +2539,9 @@ private:
         }
         order.execution_.average_filled_price_ = number(call, &row, "average_price");
         bool assumed = false;
-        order.ordered_at_ = when(call, &row, &assumed);
+        // A history of one day dates a time alone by that day.
+        const auto day = values.from_ && values.from_ == values.to_ ? values.from_ : std::nullopt;
+        order.ordered_at_ = when(call, &row, &assumed, day);
         order.ordered_date_assumed_ = assumed;
         out.push_back(std::move(order));
         return false;
@@ -2534,6 +2558,7 @@ private:
     };
     std::vector<std::pair<std::string, std::string>> carried;
     std::vector<std::vector<std::pair<std::string, std::string>>> sent;
+    std::vector<std::string> seen;
     const auto* paging = call.paging_ ? &*call.paging_ : nullptr;
     for (int page = 0;; ++page) {
       std::vector<std::pair<std::string, std::string>> extra;
@@ -2550,15 +2575,28 @@ private:
       const auto http = read(call, values, extra);
       const Reply reply(http);
       const json::value* rows = nullptr;
-      if (find(reply.root(), call.rows_, rows) != Found::VALUE || !rows->is_array()) {
+      const auto found = find(reply.root(), call.rows_, rows);
+      const json::array none;
+      if (!(found == Found::ABSENT && call.rows_optional_) && (found != Found::VALUE || !rows->is_array())) {
         throw incomplete("the reply has no rows");
       }
-      const auto& items = rows->as_array();
+      const auto& items = found == Found::VALUE ? rows->as_array() : none;
+      // Skipped rows count toward a full page.
       if (paging != nullptr && paging->full_page_ > 0 && items.size() >= paging->full_page_) {
         throw incomplete("a full page may have left rows out");
       }
       bool enough = false;
       for (const auto& row : items) {
+        if ((call.skip_ && row_holds(*call.skip_, row)) || (call.keep_ && !row_holds(*call.keep_, row))) {
+          continue;
+        }
+        if (!call.unique_.empty()) {
+          const auto key = text(call, &row, call.unique_).value_or("");
+          if (std::find(seen.begin(), seen.end(), key) != seen.end()) {
+            throw incomplete("two rows share the " + call.unique_ + " " + key);
+          }
+          seen.push_back(key);
+        }
         enough = take(row) || enough;
       }
       if (enough || paging == nullptr) {

@@ -44,7 +44,11 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `in_progress` | bars: `dropped` leaves out a bar whose period has not ended |
 | `adjusted` | bars: `false` where the broker never adjusts them, whatever is asked |
 | `order` | bars: `newest first`, or the read fails, each row checked before any is dropped |
-| `skip` | bars: rows left out, by their fields, as `{ date = "" }` |
+| `skip` | bars, holdings and the two listings: rows left out, by their fields, as `{ date = "" }`; skipped rows still count toward a full page |
+| `keep` | the same calls: the only rows read, by their fields, as `{ asset_class = "us_equity" }` |
+| `unique` | the same calls: a word no two rows may share, as `"symbol"`; a repeat fails the read |
+| `rows` | the same calls: `"optional"`, a reply without its rows is an empty page |
+| `max_days` | order history: the most dates one request covers; a longer range is refused before sending, and with one date a time alone is dated by it |
 | `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished |
 
 A `json` body is an object of strings, in the order of `request`; a `query` or `form` body is percent-encoded.

@@ -227,6 +227,16 @@ fn generated_headers() {
         "demo = \"https://demo.forms.test\" }",
         "demo = \"https://demo.forms.test\", budget = { per_second = 20, burst = 1, reserve = 0 } }",
     );
+    strict = edit(
+        &strict,
+        "locked = \"quantity\" }\n",
+        "locked = \"quantity\" }\nskip = { asset = \"KRW\" }\nunique = \"symbol\"\n",
+    );
+    strict = edit(
+        &strict,
+        "qty = \"quantity\", at = \"ordered_at epoch ms\" }\n",
+        "qty = \"quantity or filled\", done = \"filled\", hm = \"time HHmmss\" }\nkeep = { st = \"done\" }\nrows = \"optional\"\nmax_days = 1\n",
+    );
     generate(&out, "strict", &strict, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),

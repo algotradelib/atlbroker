@@ -192,6 +192,7 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         let (format, pattern) = match &m.form {
             None => format(m.format.as_ref()),
             Some(Form::UnlessZero) => ("UNLESS_ZERO", String::new()),
+            Some(Form::OrFilled) => ("OR_FILLED", String::new()),
             Some(Form::UnlessField(c)) => ("UNLESS_FIELD", c.clone()),
             Some(Form::Add(p)) => ("ADD", p.clone()),
             Some(Form::Strip(p)) => ("STRIP", p.clone()),
@@ -274,9 +275,20 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     if c.unsigned {
         o.line(&format!("{at}.unsigned_ = true;"));
     }
-    if let Some(skip) = &c.skip {
-        let conds: Vec<String> = skip.conds.iter().map(|c| cond(spec, c, true)).collect();
-        o.line(&format!("{at}.skip_ = engine::Pred{{{}}};", conds.join(", ")));
+    for (name, rule) in [("skip", &c.skip), ("keep", &c.keep)] {
+        if let Some(rule) = rule {
+            let conds: Vec<String> = rule.conds.iter().map(|c| cond(spec, c, true)).collect();
+            o.line(&format!("{at}.{name}_ = engine::Pred{{{}}};", conds.join(", ")));
+        }
+    }
+    if let Some(word) = &c.unique {
+        o.line(&format!("{at}.unique_ = {};", lit(word)));
+    }
+    if c.rows_optional {
+        o.line(&format!("{at}.rows_optional_ = true;"));
+    }
+    if let Some(days) = c.max_days {
+        o.line(&format!("{at}.max_days_ = {days};"));
     }
     if let Some(interval) = &c.when.interval {
         o.line(&format!("{at}.when_interval_ = {};", lit(interval)));

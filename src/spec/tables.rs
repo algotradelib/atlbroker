@@ -26,6 +26,8 @@ pub struct Mapped {
 /// field is that text), `KRW-{}` (added) or `from A{}` (stripped).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Form {
+    /// A listed order's `quantity or filled`: the filled quantity where the field is absent.
+    OrFilled,
     UnlessZero,
     UnlessField(String),
     Add(String),
@@ -347,6 +349,9 @@ impl Reader<'_> {
         let numeric = NUMBERS.contains(&word);
         let form = match format.filter(|_| !dated) {
             Some("unless 0") if numeric => Some(Form::UnlessZero),
+            Some("or filled") if word == "quantity" && matches!(op, Some(Op::WorkingOrders | Op::OrderHistory)) => {
+                Some(Form::OrFilled)
+            }
             Some(f)
                 if numeric
                     && f.strip_prefix("unless ")

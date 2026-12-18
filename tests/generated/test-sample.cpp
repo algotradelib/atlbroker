@@ -1396,3 +1396,40 @@ TEST_CASE("a quote and a series read their currency and buying power is priced i
   CHECK(euro.error().broker_code_ == "unsupported_currency");
   CHECK(script->sent_.size() == 4);
 }
+
+TEST_CASE("listing rows are skipped or kept unique and may be absent and a day dates a time", "[forms]") {
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  script->add(200, R"({"rows":[{"asset":"KRW","free":"1"},{"asset":"AAPL","free":"2","locked":"1"}]})");
+  script->add(200, R"({"rows":[{"asset":"AAPL","free":"2"},{"asset":"AAPL","free":"1"}]})");
+  const auto held = client->holdings();
+  REQUIRE(held);
+  REQUIRE(held.value().positions_.size() == 1);
+  CHECK(held.value().positions_[0].quantity_ == atl::Decimal64::parse("3"));
+  CHECK(!client->holdings());
+
+  const std::string order = R"("code":"AAPL","lbl":"BUY","ord":"00","tif":"G","hm":"093000")";
+  script->add(
+    200,
+    R"({"rows":[{"id":"1",)" + order + R"(,"qty":"5","st":"done"},{"id":"2",)" + order +
+      R"(,"qty":"5","st":"wait"},{"id":"3",)" + order + R"(,"done":"4","st":"done"}]})"
+  );
+  script->add(200, "{}");
+  const auto day = atl::Date{2026, 3, 2};
+  const auto history = client->order_history(day, day);
+  REQUIRE(history);
+  REQUIRE(history.value().orders_.size() == 2);
+  CHECK(history.value().orders_[1].quantity_ == atl::Decimal64::parse("4"));
+  CHECK(!history.value().orders_[0].ordered_date_assumed_);
+  CHECK(history.value().orders_[0].ordered_at_ == std::chrono::system_clock::time_point(std::chrono::seconds(1772461800)));
+  const auto none = client->order_history(day, day);
+  REQUIRE(none);
+  CHECK(none.value().orders_.empty());
+  const auto sent = script->sent_.size();
+  const auto wide = client->order_history(day, atl::Date{2026, 3, 3});
+  REQUIRE(!wide);
+  CHECK(outcome(wide) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(script->sent_.size() == sent);
+}
