@@ -61,7 +61,7 @@ method = "POST"
 path = "/oauth/token"
 body = "form"
 request = { grant_type = "client_credentials", appkey = "{login.key}", appsecret = "{login.secret}" }
-response = { access_token = "token", expires_in = "expires_in" }
+response = { access_token = "token", expires_in = "expires_in", expires_at = "expires_at epoch s required" }
 
 [quote]
 host = "data"
@@ -132,7 +132,7 @@ response.data.rows = { ord_no = "order_id", org_no = "branch", code = "symbol", 
 method = "GET"
 path = "/v1/orders/history"
 paging = "cursor"
-request = { account = "{login.account_number}", from = "{from YYYYMMDD}", to = "{to YYYYMMDD}" }
+request = { account = "{login.account_number}", cursor = "", from = "{from YYYYMMDD}", to = "{to YYYYMMDD}" }
 response.data.rows = { ord_no = "order_id", org_no = "branch", code = "symbol", side = "side", ord_type = "order_type", state = "status", qty = "quantity", price = "price", filled = "filled", at = "ordered_at RFC 3339" }
 
 [values]

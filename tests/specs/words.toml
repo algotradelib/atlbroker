@@ -1,0 +1,87 @@
+# A made-up KR broker for the words the library's types hold: top of book, instrument fields, totals and fills.
+name = "words"
+doc = "Words Securities, invented for tests"
+
+[market]
+country = "KR"
+venue = "COMBINED"
+currency = "KRW"
+time_zone = "Asia/Seoul"
+intervals = ["1d"]
+price_rule = "krx"
+countries = { USD = "US" }
+
+[login]
+key = {}
+
+[hosts]
+rest = "https://api.words.test"
+
+[headers]
+X-Key = "{login.key}"
+
+[response]
+ok = { status = "2xx" }
+
+[orders]
+reference = "{order_id}"
+
+[paging.pages]
+request = { page = { first = "1", next = "+1" } }
+page_size = 2
+
+[quote]
+method = "GET"
+path = "/quote"
+request = { code = "{symbol}" }
+response = { last = "price", bid = "bid", ask = "ask", bq = "bid_quantity", aq = "ask_quantity" }
+
+[bars]
+method = "GET"
+path = "/bars"
+request = { code = "{symbol}", count = "{count}" }
+response.rows = { day = "date YYYYMMDD", o = "open", h = "high", l = "low", c = "close", v = "volume" }
+
+[holdings]
+method = "GET"
+path = "/holdings"
+paging = "pages"
+response.rows = { asset = "symbol", qty = "quantity", avg = "average_price", rt = "return percent", ctry = "country", cur = "currency" }
+totals = { page = "last", KRW = { purchase_value = "sum.p", market_value = "sum.m", profit_loss = "sum.l" }, USD = { purchase_value = "usd.p", market_value = "usd.m", profit_loss = "usd.l" } }
+
+[instrument]
+method = "GET"
+path = "/instruments/{code}"
+request = { code = "{symbol}" }
+response = { name = "name", en = "english_name", isin = "isin", mkt = "segment", kind = "security_type", st = "listing" }
+
+[place]
+method = "POST"
+path = "/orders"
+request = { code = "{symbol}", side = "{side}", qty = "{quantity}", price = "{price?}" }
+response = { id = "order_id" }
+
+[cancel]
+method = "DELETE"
+path = "/orders/{id}"
+request = { id = "{order_id}" }
+response = { id = "order_id" }
+
+[working_orders]
+incomplete = "the words broker lists no working orders"
+
+[order_history]
+method = "GET"
+path = "/history"
+request = { from = "{from YYYYMMDD}", to = "{to YYYYMMDD}" }
+response.rows = { id = "order_id", code = "symbol", side = "side", ord = ["order_type", "time_in_force", "session"], st = "status", qty = "quantity", trig = "trigger_price", cx = "canceled_at epoch ms", fx = "filled_at epoch ms", fee = "commission", tax = "tax", amt = "filled_amount", done = "filled", cur = "currency" }
+constant = { venue = "KRX" }
+average = 2
+
+[values]
+side = { B = "buy", S = "sell" }
+ord = { "00" = "limit day", "07" = { read = "limit day, after hours auction" } }
+mkt = { STK = "KOSPI" }
+kind = { EF = "etf" }
+st = { L = "filled" }
+"instrument.st" = { L = "active" }

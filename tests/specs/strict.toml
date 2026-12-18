@@ -1,0 +1,131 @@
+# The forms broker with replies checked against the request, row rules, order checks and paced requests.
+name = "strict"
+doc = "Forms Exchange, invented for tests"
+
+[market]
+country = "US"
+venue = "unspecified"
+currency = "USD"
+time_zone = "America/New_York"
+intervals = ["1m", "1d"]
+symbol = { characters = "A-Z-", length = [1, 8] }
+lot = "1"
+price_rule = "us equity"
+
+[login]
+key = {}
+pin = { optional = true, digits = 4 }
+
+[hosts]
+rest = { real = "https://api.forms.test", demo = "https://demo.forms.test", budget = { per_second = 20, burst = 1, reserve = 0 } }
+
+[headers]
+X-Key = "{login.key}"
+
+[response]
+ok = { status = "2xx", rc = ["0", { is = "absent" }] }
+code = ["code", "err"]
+message = "msg"
+unauthorized = { status = 403 }
+rate_limited = [{ status = 403, code = ["SLOW"], wait = 2 }, { status = 429 }, { rc = "2", wait = 4 }]
+retry_at = "headers.X-RateLimit-Reset"
+
+[orders]
+reference = "{order_id}"
+
+[paging.bars]
+before = "oldest - 1ms"
+page_size = 3
+
+[paging.pages]
+request = { page = { first = "1", next = "+1" } }
+page_size = 6
+
+[quote]
+method = "GET"
+path = "/quote"
+request = { code = "X{symbol}", ts = "{now epoch ms}" }
+response."data.0" = { code = "symbol from X{}", last = "price unsigned unless 0", cur = "currency", vol = "volume unless 0" }
+
+[bars]
+method = "GET"
+path = "/bars"
+paging = "bars"
+request = { code = "{symbol}", count = "{count left + 1 max 3}", to = "{before - 1s RFC 3339 or now}", day = "{before - 100d YYYYMMDD or today}" }
+response.rows = { t = "time epoch ms", o = "open unsigned optional", s = "symbol required", cur = "currency", h = "high", l = "low", c = "close", v = "volume" }
+max_count = 5
+in_progress = "dropped"
+skip = { t = "" }
+
+[holdings]
+method = "GET"
+path = "/holdings"
+response.rows = { asset = "symbol KRW-{}", free = ["sellable required", "quantity"], locked = "quantity", avg = "average_price when unit=KRW" }
+skip = { asset = "KRW" }
+unique = "symbol"
+keep = { symbol = "valid", compare = "quantity > 0" }
+require = { asset = { is = "text" } }
+fail = { asset = "SHRT" }
+
+[instrument]
+method = "GET"
+path = "/instruments"
+no_match = "not_listed"
+response."result[first ticker={symbol}]" = { ticker = "symbol", name = "name" }
+
+[buying_power]
+method = "GET"
+path = "/balances"
+no_match = "zero"
+currencies = ["USD", "KRW"]
+response."balances[last asset={currency}]" = { free = "cash" }
+
+[place]
+method = "POST"
+path = "/orders"
+request = { code = "{symbol}", side = "{side}", ord = "{order_type}", tif = { limit = "{time_in_force}" }, qty = "{quantity}", price = "{price?}", venue = "{venue?}", confirm = "{confirm_high_value?}", pin = "{login.pin?}" }
+response = { id = "order_id" }
+echo = { code = "code", qty = "qty", price = "price", venue = "venue or absent" }
+unknown = { code = ["U1"] }
+decimals = { quantity = 0 }
+on_tick = true
+total = ["10", "100000"]
+refuse = { real = ["market buy", "NXT"] }
+
+[place.refused]
+declined = { status = 400, code = ["E1"], acknowledgement = { qty = "0" } }
+demo_only = { status = 400, code = { demo = ["E9"] } }
+slow = { status = 401, code = ["SLOW"], as = "rate limit" }
+login = { status = 401, as = "authentication" }
+opposite = { status = 409, opposing = true }
+busy = { status = 200, rc = "2", as = "rate limit" }
+gone = { status = 404, msg = { is = "text" }, data = { is = ["absent", "object"] } }
+
+[cancel]
+method = "DELETE"
+path = "/orders/{id}"
+request = { id = "{order_id}", left = "{quantity}" }
+echo = { id = "id" }
+
+[working_orders]
+incomplete = "the strict broker lists no working orders"
+
+[order_history]
+method = "GET"
+path = "/history"
+paging = "pages"
+request = { from = "{from start - 1s RFC 3339}", to = "{to end RFC 3339}", "states[]" = ["done", "cancel"] }
+response.rows = { id = "order_id", code = "symbol", lbl = "side", ord = "order_type", tif = "time_in_force", qty = "quantity or filled", amt = "amount when ord=00", done = "filled", left = "remaining", cx = "status", hm = "time HHmmss" }
+keep = { st = "done" }
+unique = "reference"
+require = [{ st = { is = "text" } }, { id = "0" }]
+rows = "optional"
+max_days = 1
+status = [{ status = "R", is = "rejected" }, { cx = "X", is = "cancel rejected" }, { read = "cx" }, { compare = "filled > 0, remaining = 0", is = "filled" }, { compare = "filled > 0", is = "partially filled" }, { is = "open" }]
+
+[values]
+cx = { C = "canceled" }
+side = { B = "buy", S = "sell" }
+lbl = { contains = { BUY = "buy", SELL = "sell" } }
+ord = { "00" = "limit day", "11" = "limit ioc", "01" = "market day", "02" = "market ioc" }
+tif = { G = ["gtc", "fok"], IOC = "ioc", X = { read = "ioc" }, omit = ["day"] }

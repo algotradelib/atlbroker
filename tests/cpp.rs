@@ -1,5 +1,5 @@
 //! The C++ tests, against an installed algotradelib: every header generated from `tests/specs/` and its variants
-//! compiled with warnings as errors, and the sample's rules run in `tests/generated/test-sample.cpp`.
+//! compiled with warnings as errors, and the forms run in `tests/generated/test-sample.cpp`.
 //!
 //! They need CMake, a C++17 compiler, Catch2 3 and an algotradelib installed with its CMake package, whose prefixes
 //! `ATLBROKER_TEST_PREFIX` names; without it they pass with a message and run nothing.
@@ -139,56 +139,61 @@ fn generated_headers() {
     };
     let out = scratch("generated");
     let specs = root().join("tests/specs");
-    let mut names = vec![];
-    for entry in std::fs::read_dir(&specs).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "toml") {
-            names.push(path.file_stem().unwrap().to_string_lossy().into_owned());
-        }
+    let read = |name: &str| std::fs::read_to_string(specs.join(format!("{name}.toml"))).unwrap();
+    for name in ["sample", "forms", "strict", "words"] {
+        generate(&out, name, &read(name), &[]);
     }
-    names.sort();
-    for name in &names {
-        let text = std::fs::read_to_string(specs.join(format!("{name}.toml"))).unwrap();
-        generate(&out, name, &text, &[]);
-    }
-    let sample = std::fs::read_to_string(specs.join("sample.toml")).unwrap();
+    let sample = read("sample");
+    generate(
+        &out,
+        "sample_cmdatl",
+        &sample,
+        &["--cmdatl", "--namespace", "sample_cmdatl"],
+    );
+    // What a placement takes and what a listing reads, and a token reply with its own success.
     let mut variant = edit(&sample, "name = \"sample\"", "name = \"variant\"");
-    variant = edit(
-        &variant,
-        "ord_type = { LMT = \"limit\", MKT = \"market\" }",
-        "ord_type = { LMT = \"limit\" }",
-    );
-    variant = edit(
-        &variant,
-        "side = { BUY = \"buy\", SELL = \"sell\" }",
-        "side = { BUY = \"buy\" }",
-    );
-    variant = edit(&variant, "sellable = \"whole holding\"\n", "");
-    variant = edit(&variant, "sellable = \"sellable\", ", "");
+    for (from, to) in [
+        (
+            "ord_type = { LMT = \"limit\", MKT = \"market\" }",
+            "ord_type = { LMT = \"limit\" }",
+        ),
+        ("side = { BUY = \"buy\", SELL = \"sell\" }", "side = { BUY = \"buy\" }"),
+        ("tif = \"{time_in_force}\"", "tif = \"{time_in_force}{option.memo?}\""),
+        ("sellable = \"whole holding\"\n", ""),
+        ("sellable = \"sellable\", ", ""),
+        (
+            "last = { \"headers.cont-yn\" = [\"N\"] }\nabsent = \"last\"\n",
+            "last = \"other\"\n",
+        ),
+        ("[token]\n", "[token]\nok = { error = { is = \"absent\" } }\n"),
+    ] {
+        variant = edit(&variant, from, to);
+    }
     variant = section(
         &variant,
         "order_history",
         "[order_history]\nincomplete = \"the variant cannot list its history\"\n\n",
     );
     generate(&out, "variant", &variant, &[]);
-    let forms = std::fs::read_to_string(specs.join("forms.toml")).unwrap();
+    // A side stated only by a header the request leaves out, and no buying power.
+    let mut sideless = edit(&sample, "name = \"sample\"", "name = \"sideless\"");
+    sideless = edit(&sideless, "side = \"{side}\", ", "");
+    sideless = edit(&sideless, "side = { BUY = \"buy\", SELL = \"sell\" }\n", "");
+    sideless = edit(
+        &sideless,
+        "buy = \"TB01\", sell = \"TS01\"",
+        "buy = \"TB01{option.memo?}\", sell = \"TS01{option.memo?}\"",
+    );
+    sideless = section(&sideless, "buying_power", "");
+    generate(&out, "sideless", &sideless, &[]);
+    let forms = read("forms");
     let keyed = edit(
         &forms,
         "[login]\nkey = {}\n",
         "[login]\nkey = {}\nsecret = { secret = true }\n",
     );
     let mut ed = edit(&keyed, "name = \"forms\"", "name = \"edsign\"");
-    ed = edit(&ed, "code = \"code\"\n", "code = \"msg [2000]({}:*)\"\n");
-    ed = edit(
-        &ed,
-        "[place]\nmethod = \"POST\"\n",
-        "[place]\nmethod = \"POST\"\nbody = \"form\"\n",
-    );
-    ed = edit(
-        &ed,
-        "carry = { until = \"last.t\" }\n",
-        "before = \"oldest - 1s same day\"\nalways = true\n",
-    );
+    ed = edit(&ed, "unknown = ", "body = \"form\"\nunknown = ");
     ed.push_str("\n[signing]\nscheme = \"ed25519\"\nkey = \"{login.secret}\"\n");
     generate(&out, "edsign", &ed, &[]);
     let mut jwt = edit(&keyed, "name = \"forms\"", "name = \"jwt\"");
@@ -201,130 +206,15 @@ fn generated_headers() {
     );
     jwt.push_str("\n[signing]\nscheme = \"jwt-hs512\"\nkey = \"{login.secret}\"\naccess = \"{login.key}\"\n");
     generate(&out, "jwt", &jwt, &[]);
-    // Replies checked against the request.
-    let mut strict = edit(&forms, "name = \"forms\"", "name = \"strict\"");
-    strict = edit(
-        &strict,
-        "response = { id = \"order_id\" }\n",
-        "response = { id = \"order_id\" }\necho = { code = \"code\", qty = \"qty\", price = \"price\", venue = \"venue or absent\" }\n",
-    );
-    strict = edit(
-        &strict,
-        "request = { id = \"{order_id}\" }\nok = { status = 204, body = \"empty\" }\n",
-        "request = { id = \"{order_id}\", left = \"{quantity}\" }\necho = { id = \"id\" }\n",
-    );
-    strict = edit(
-        &strict,
-        "o = \"open unless m=Y\"",
-        "o = \"open unsigned optional\", s = \"symbol required\", cur = \"currency\"",
-    );
-    strict = edit(
-        &strict,
-        "last = \"price unsigned\"",
-        "last = \"price unsigned unless 0\", cur = \"currency\"",
-    );
-    strict = edit(
-        &strict,
-        "no_match = \"zero\"\n",
-        "no_match = \"zero\"\ncurrencies = [\"USD\", \"KRW\"]\n",
-    );
-    strict = edit(
-        &strict,
-        "retry_after = \"headers.Retry-After\"",
-        "retry_at = \"headers.X-RateLimit-Reset\"",
-    );
-    strict = edit(
-        &strict,
-        "demo = \"https://demo.forms.test\" }",
-        "demo = \"https://demo.forms.test\", budget = { per_second = 20, burst = 1, reserve = 0 } }",
-    );
-    strict = edit(
-        &strict,
-        "locked = \"quantity\" }\n",
-        "locked = \"quantity\" }\nskip = { asset = \"KRW\" }\nunique = \"symbol\"\n",
-    );
-    strict = edit(
-        &strict,
-        "qty = \"quantity\", at = \"ordered_at epoch ms\" }\n",
-        "qty = \"quantity or filled\", amt = \"amount when ord=00\", done = \"filled\", left = \"remaining\", cx = \"status\", hm = \"time HHmmss\" }\nkeep = { st = \"done\" }\nrows = \"optional\"\nmax_days = 1\nstatus = [{ cx = \"X\", is = \"cancel rejected\" }, { read = \"cx\" }, { compare = \"filled > 0, remaining = 0\", is = \"filled\" }, { compare = \"filled > 0\", is = \"partially filled\" }, { is = \"open\" }]\n",
-    );
-    strict = edit(&strict, "[values]\n", "[values]\ncx = { C = \"canceled\" }\n");
-    strict = edit(
-        &strict,
-        "carry = { until = \"last.t\" }\n",
-        "before = \"oldest - 1ms\"\npage_size = 3\n",
-    );
-    strict = edit(&strict, "order = \"newest first\"\n", "max_count = 5\n");
-    strict = edit(&strict, "paging = \"back\"\n", "paging = \"pages\"\n");
-    strict = edit(
-        &strict,
-        "[paging.back]\n",
-        "[paging.pages]\nrequest = { page = { first = \"1\", next = \"+1\" } }\npage_size = 6\n\n[paging.back]\n",
-    );
-    strict = edit(
-        &strict,
-        "intervals = [\"1m\", \"1d\"]\n",
-        "intervals = [\"1m\", \"1d\"]\nsymbol = { characters = \"A-Z-\", length = [1, 8] }\nlot = \"1\"\nprice_rule = \"us equity\"\n",
-    );
-    strict = edit(
-        &strict,
-        "key = {}\n",
-        "key = {}\npin = { optional = true, digits = 4 }\n",
-    );
-    strict = edit(
-        &strict,
-        "confirm = \"{confirm_high_value?}\" }",
-        "confirm = \"{confirm_high_value?}\", pin = \"{login.pin?}\" }",
-    );
-    strict = edit(
-        &strict,
-        "unknown = { code = [\"U1\"] }\n",
-        "unknown = { code = [\"U1\"] }\ndecimals = { quantity = 0 }\non_tick = true\ntotal = [\"10\", \"100000\"]\nrefuse = { real = [\"market buy\", \"NXT\"] }\n",
-    );
-    strict = edit(
-        &strict,
-        "unique = \"symbol\"\n",
-        "unique = \"symbol\"\nkeep = { symbol = \"valid\" }\n",
-    );
-    strict = edit(
-        &strict,
-        "keep = { symbol = \"valid\" }\n",
-        "keep = { symbol = \"valid\", compare = \"quantity > 0\" }\nrequire = { asset = { is = \"text\" } }\nfail = { asset = \"SHRT\" }\n",
-    );
-    strict = edit(
-        &strict,
-        "free = [\"sellable\", \"quantity\"], locked = \"quantity\" }",
-        "free = [\"sellable required\", \"quantity\"], locked = \"quantity\", avg = \"average_price when unit=KRW\" }",
-    );
-    strict = edit(
-        &strict,
-        "keep = { st = \"done\" }\n",
-        "keep = { st = \"done\" }\nunique = \"reference\"\nrequire = [{ st = { is = \"text\" } }, { id = \"0\" }]\n",
-    );
-    strict = edit(
-        &strict,
-        "status = [{ cx = \"X\"",
-        "status = [{ status = \"R\", is = \"rejected\" }, { cx = \"X\"",
-    );
-    strict = edit(&strict, "code = \"code\"\n", "code = [\"code\", \"err\"]\n");
-    strict = edit(
-        &strict,
-        "opposite = { status = 409, opposing = true }\n",
-        "opposite = { status = 409, opposing = true }\nbusy = { status = 200, rc = \"2\", as = \"rate limit\" }\n",
-    );
-    strict = edit(
-        &strict,
-        "{ status = 429 }]",
-        "{ status = 429 }, { rc = \"2\", wait = 4 }]",
-    );
-    strict = edit(
-        &strict,
-        "ok = { status = \"2xx\" }\n",
-        "ok = { status = \"2xx\", rc = [\"0\", { is = \"absent\" }] }\n",
-    );
-    generate(&out, "strict", &strict, &[]);
-    // Reads before placing.
+    // Reads before placing, a code cut from the message, bars back to the day asked, and short pages.
     let mut ahead = edit(&forms, "name = \"forms\"", "name = \"ahead\"");
+    ahead = edit(&ahead, "max_pages = 3\n", "max_pages = 3\npage_size = 2\n");
+    ahead = edit(&ahead, "code = \"code\"\n", "code = \"msg [2000]({}:*)\"\n");
+    ahead = edit(
+        &ahead,
+        "carry = { until = \"last.t\" }\n",
+        "before = \"oldest - 1s same day\"\nalways = true\n",
+    );
     ahead = edit(
         &ahead,
         "[cancel]\n",
@@ -332,94 +222,6 @@ fn generated_headers() {
          [place.before.position]\nmethod = \"GET\"\nside = \"sell\"\npath = \"/positions/{code}\"\nrequest = { code = \"{symbol}\" }\nmissing = \"no_position\"\nrequire = { side = \"long\", qty = \">= {quantity}\" }\n\n\
          [place.before.clock]\nmethod = \"GET\"\npath = \"/clock\"\nrequest = { markets = \"XNYS\" }\nrequire = { \"clocks[market.mic=XNYS].phase\" = \"core\" }\nas = \"cancelled\"\n\n[cancel]\n",
     );
-    ahead = edit(&ahead, "max_pages = 3\n", "max_pages = 3\npage_size = 2\n");
     generate(&out, "ahead", &ahead, &[]);
-    // The words the library's types hold, on a KR market.
-    let mut words = edit(&forms, "name = \"forms\"", "name = \"words\"");
-    words = edit(
-        &words,
-        "country = \"US\"\nvenue = \"unspecified\"\ncurrency = \"USD\"\n",
-        "country = \"KR\"\nvenue = \"COMBINED\"\ncurrency = \"KRW\"\nprice_rule = \"krx\"\ncountries = { USD = \"US\" }\n",
-    );
-    words = edit(
-        &words,
-        "vol = \"volume unless 0\" }",
-        "vol = \"volume unless 0\", bid = \"bid\", ask = \"ask\", bq = \"bid_quantity\", aq = \"ask_quantity\" }",
-    );
-    words = edit(
-        &words,
-        "response.rows = { asset = \"symbol KRW-{}\", free = [\"sellable\", \"quantity\"], locked = \"quantity\" }\n",
-        "response.rows = { asset = \"symbol\", free = [\"sellable\", \"quantity\"], avg = \"average_price\", rt = \"return percent\", ctry = \"country\", cur = \"currency\" }\n\
-         totals = { KRW = { purchase_value = \"sum.p\", market_value = \"sum.m\", profit_loss = \"sum.l\" }, USD = { purchase_value = \"usd.p\", market_value = \"usd.m\", profit_loss = \"usd.l\" } }\n",
-    );
-    words = edit(
-        &words,
-        "{ ticker = \"symbol\", name = \"name\" }",
-        "{ ticker = \"symbol\", name = \"name\", en = \"english_name\", isin = \"isin\", mkt = \"segment\", kind = \"security_type\", st = \"listing\" }",
-    );
-    words = edit(
-        &words,
-        "ord = \"order_type\", tif = \"time_in_force\", qty = \"quantity\", at = \"ordered_at epoch ms\" }\n",
-        "ord = [\"order_type\", \"time_in_force\", \"session\"], qty = \"quantity\", at = \"ordered_at epoch ms\", trig = \"trigger_price\", cx = \"canceled_at epoch ms\", fx = \"filled_at epoch ms\", fee = \"commission\", tax = \"tax\", amt = \"filled_amount\", done = \"filled\", ctry = \"country\" }\n\
-         constant = { venue = \"KRX\" }\naverage = 2\n",
-    );
-    words = edit(
-        &words,
-        "\"02\" = \"market ioc\" }",
-        "\"02\" = \"market ioc\", \"07\" = { read = \"limit day, after hours auction\" } }\nmkt = { STK = \"KOSPI\" }\nkind = { EF = \"etf\" }\nst = { L = \"active\" }",
-    );
-    generate(&out, "words", &words, &[]);
-    let bare = section(
-        &edit(&sample, "name = \"sample\"", "name = \"bare\""),
-        "buying_power",
-        "",
-    );
-    generate(&out, "bare", &bare, &[]);
-    let mut edge = edit(&sample, "name = \"sample\"", "name = \"edge\"");
-    edge = edit(
-        &edge,
-        "last = { \"data.more\" = [\"N\"] }\n",
-        "last = { \"data.more\" = [\"N\"] }\nabsent = \"last\"\n",
-    );
-    edge = edit(&edge, "qty = \"0\" }\n", "qty = \"0\" }\nok = { status = \"2xx\" }\n");
-    edge = edit(&edge, "too_late = { status = 200,", "too_late = { status = 409,");
-    edge = edit(
-        &edge,
-        "account = \"{login.account_number}\", from = ",
-        "account = \"{login.account_number}\", cursor = \"\", from = ",
-    );
-    edge = edit(
-        &edge,
-        "expires_in = \"expires_in\" }",
-        "expires_in = \"expires_in\", expires_at = \"expires_at epoch s required\" }",
-    );
-    generate(&out, "edge", &edge, &[]);
-    let omitted = edit(&sample, "name = \"sample\"", "name = \"omitted\"");
-    let omitted = edit(
-        &omitted,
-        "tif = \"{time_in_force}\"",
-        "tif = \"{time_in_force}{option.memo?}\"",
-    );
-    let omitted = edit(
-        &omitted,
-        "last = { \"headers.cont-yn\" = [\"N\"] }\nabsent = \"last\"\n",
-        "last = \"other\"\n",
-    );
-    generate(&out, "omitted", &omitted, &[]);
-    let mut sideless = edit(&sample, "name = \"sample\"", "name = \"sideless\"");
-    sideless = edit(&sideless, "side = \"{side}\", ", "");
-    sideless = edit(&sideless, "side = { BUY = \"buy\", SELL = \"sell\" }\n", "");
-    sideless = edit(
-        &sideless,
-        "buy = \"TB01\", sell = \"TS01\"",
-        "buy = \"TB01{option.memo?}\", sell = \"TS01{option.memo?}\"",
-    );
-    generate(&out, "sideless", &sideless, &[]);
-    generate(
-        &out,
-        "sample_cmdatl",
-        &sample,
-        &["--cmdatl", "--namespace", "sample_cmdatl"],
-    );
     cmake("generated", &root().join("tests/generated"), &out, &prefix);
 }
