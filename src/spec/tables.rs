@@ -18,11 +18,13 @@ pub struct Mapped {
     pub span: Span,
 }
 
-/// How a word's text is changed as it is read: `unsigned`, `unless 0`, `KRW-{}` (added) or `from A{}` (stripped).
+/// How a word's text is changed as it is read: `unsigned`, `unless 0`, `unless FIELD=VALUE` (absent where the row's
+/// field is that text), `KRW-{}` (added) or `from A{}` (stripped).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Form {
     Unsigned,
     UnlessZero,
+    UnlessField(String),
     Add(String),
     Strip(String),
 }
@@ -313,6 +315,13 @@ impl Reader<'_> {
         let form = match format.filter(|_| !dated) {
             Some("unsigned") if numeric => Some(Form::Unsigned),
             Some("unless 0") if numeric => Some(Form::UnlessZero),
+            Some(f)
+                if numeric
+                    && f.strip_prefix("unless ")
+                        .is_some_and(|c| c.split_once('=').is_some_and(|(k, _)| !k.is_empty())) =>
+            {
+                Some(Form::UnlessField(f["unless ".len()..].to_string()))
+            }
             Some(f) if word == "symbol" && f.matches("{}").count() == 1 => Some(match f.strip_prefix("from ") {
                 Some(strip) => Form::Strip(strip.to_string()),
                 None => Form::Add(f.to_string()),

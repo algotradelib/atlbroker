@@ -36,6 +36,11 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
 | `no_match` | quote, instrument and buying power: what a [row pick](replies.md#paths) with no row reads as: `fail`, `not_listed` (instrument, reached and refused as `instrument_not_listed`) or `zero` (buying power, zero in the asked currency); required with a pick |
+| `stamp` | bars: `open` or `close`, the time a bar is stamped at; `open` by default |
+| `in_progress` | bars: `dropped` leaves out a bar whose period has not ended |
+| `adjusted` | bars: `false` where the broker never adjusts them, whatever is asked |
+| `order` | bars: `newest first`, or the read fails, each row checked before any is dropped |
+| `skip` | bars: rows left out, by their fields, as `{ date = "" }` |
 | `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished |
 
 A `json` body is an object of strings, in the order of `request`; a `query` or `form` body is percent-encoded.
@@ -46,6 +51,22 @@ A listing the broker cannot answer completely holds `incomplete` and no other ke
 [order_history]
 incomplete = "the history needs a symbol"
 ```
+
+A table named by an interval, an environment or `today` is a case of its call, the call with the keys it gives in their place:
+
+```toml
+[bars."1m"]
+path = "/minutes"
+
+[bars."1m today"]
+path = "/minutes/today"
+
+[working_orders.demo]
+path = "/orders/today"
+```
+
+A case names an environment, and for bars an interval and `today`, where the bound asked for is in the market's day or none is asked.
+The case naming the most of them is used, and a case takes keys from its call only, not from another case.
 
 Place and cancel are never `GET`: a client may send a `GET` again when its reply is lost, and an order must go out once.
 A path's `{field}` names a field of `request`; its value is sent in the path, as one segment, and not in the query or the body.

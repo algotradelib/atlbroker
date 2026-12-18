@@ -171,6 +171,7 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
             None => format(m.format.as_ref()),
             Some(Form::Unsigned) => ("UNSIGNED", String::new()),
             Some(Form::UnlessZero) => ("UNLESS_ZERO", String::new()),
+            Some(Form::UnlessField(c)) => ("UNLESS_FIELD", c.clone()),
             Some(Form::Add(p)) => ("ADD", p.clone()),
             Some(Form::Strip(p)) => ("STRIP", p.clone()),
         };
@@ -234,6 +235,30 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     }
     if c.whole_holding {
         o.line(&format!("{at}.whole_holding_ = true;"));
+    }
+    for (flag, key) in [
+        (c.close_stamp, "close_stamp_"),
+        (c.drop_in_progress, "drop_in_progress_"),
+        (c.never_adjusted, "never_adjusted_"),
+        (c.newest_first, "newest_first_"),
+        (c.when.today, "when_today_"),
+    ] {
+        if flag {
+            o.line(&format!("{at}.{key} = true;"));
+        }
+    }
+    if let Some(skip) = &c.skip {
+        o.line(&format!("{at}.skip_ = {};", pred(spec, skip)));
+    }
+    if let Some(interval) = &c.when.interval {
+        o.line(&format!("{at}.when_interval_ = {};", lit(interval)));
+    }
+    if let Some(env) = c.when.env {
+        o.line(&format!("{at}.when_env_ = {};", lit(env)));
+    }
+    for case in &c.cases {
+        o.line(&format!("{at}.cases_.emplace_back();"));
+        call(o, spec, case, &format!("{at}.cases_.back()"));
     }
     for r in &c.refused {
         let acks: Vec<String> = r

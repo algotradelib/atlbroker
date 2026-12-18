@@ -8,8 +8,15 @@ use super::{Op, Spec};
 use crate::diag::{Code, Diag, Span};
 
 pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Diag>) {
-    let mut err =
-        |code: Code, message: String, span: Span, label: &str| diags.push(Diag::new(code, message, span, label));
+    // A case shares its call's keys: what they get wrong is reported once.
+    let mut err = |code: Code, message: String, span: Span, label: &str| {
+        if !diags
+            .iter()
+            .any(|d| d.code == code && d.span == span && d.message == message)
+        {
+            diags.push(Diag::new(code, message, span, label));
+        }
+    };
     // The tables used, each with the kinds of words it was checked for.
     let mut seen: Vec<(String, &str)> = vec![];
     let section = |name: &str| format!("[{prefix}{name}]");
@@ -19,10 +26,12 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
             environment(spec, case.env, case.span, &mut err);
         }
     }
-    for call in spec.token.iter().chain(&spec.calls) {
+    let cases = spec.calls.iter().flat_map(|c| &c.cases);
+    for call in spec.token.iter().chain(&spec.calls).chain(cases) {
         if call.incomplete.is_some() {
             continue;
         }
+        environment(spec, call.when.env, call.span, &mut err);
         let host = call.host.as_ref().map_or("rest", |(h, _)| h.as_str());
         if !spec.hosts.iter().any(|h| h.name == host) {
             let span = call.host.as_ref().map_or(call.span, |(_, s)| *s);

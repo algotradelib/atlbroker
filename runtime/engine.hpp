@@ -73,6 +73,8 @@ enum class Format {
   EPOCH_MS,
   UNSIGNED,
   UNLESS_ZERO,
+  /** @brief Absent where the row's field, before `=` in the pattern, is the text after it. */
+  UNLESS_FIELD,
   ADD,
   STRIP,
 };
@@ -278,6 +280,18 @@ struct Call {
   /** @brief Holdings: `sellable` covers the whole holding. */
   bool whole_holding_{false};
   NoMatch no_match_{NoMatch::FAIL};
+  /** @brief Calls that replace this one for an interval, an environment or a bound today, the most words first. */
+  std::vector<Call> cases_;
+  std::string when_interval_;
+  std::string when_env_;
+  bool when_today_{false};
+  /** @brief Bars: stamped at the close, the forming bar dropped, never adjusted, rows newest first. */
+  bool close_stamp_{false};
+  bool drop_in_progress_{false};
+  bool never_adjusted_{false};
+  bool newest_first_{false};
+  /** @brief Rows left out. */
+  std::optional<Pred> skip_;
 };
 
 /** @brief A host's URL, for an environment or all. */
@@ -1071,7 +1085,7 @@ public:
     return attempt<atl::QuoteSnapshot>([&] {
       Values values;
       values.text_[Name::SYMBOL] = id.symbol_;
-      const auto& call = spec_->quote_;
+      const auto& call = chosen(spec_->quote_, values);
       const auto http = read(call, values, {});
       const Reply reply(http);
       same_symbol(call, reply.root(), id.symbol_);
@@ -1102,23 +1116,36 @@ public:
       values.text_[Name::ADJUSTED] = query.adjusted_ ? "adjusted" : "unadjusted";
       values.before_ = query.before_;
       values.left_ = query.count_;
+      const auto& call = chosen(spec_->bars_, values);
       atl::BarSeries out;
       out.instrument_ = query.instrument_;
       out.interval_ = query.interval_;
-      out.stamp_ = atl::BarStamp::OPEN;
+      out.stamp_ = call.close_stamp_ ? atl::BarStamp::CLOSE : atl::BarStamp::OPEN;
       out.currency_ = atl::Currency(spec_->currency_);
-      out.adjusted_ = query.adjusted_;
+      out.adjusted_ = query.adjusted_ && !call.never_adjusted_;
       const auto wanted = static_cast<std::size_t>(std::max(query.count_, 0));
-      listing(spec_->bars_, values, [&](const json::value& row) {
-        const auto& call = spec_->bars_;
+      const auto length = atl::bar_interval_length(query.interval_).value_or(std::chrono::hours(24));
+      std::optional<std::chrono::system_clock::time_point> older;
+      listing(call, values, [&](const json::value& row) {
+        if (call.skip_ && row_holds(*call.skip_, row)) {
+          return false;
+        }
         same_symbol(call, &row, query.instrument_.symbol_);
         atl::Bar bar;
         const auto at = when(call, &row);
         if (!at) {
           throw std::runtime_error("a bar has no time");
         }
+        if (call.newest_first_ && older && *at >= *older) {
+          throw std::runtime_error("the bars are not newest first");
+        }
+        older = at;
+        const auto end = call.close_stamp_ ? *at : *at + length;
+        if (call.drop_in_progress_ && end > now_()) {
+          return false;
+        }
         bar.timestamp_ = *at;
-        bar.open_ = required(call, &row, "open");
+        bar.open_ = number(call, &row, "open");
         bar.high_ = required(call, &row, "high");
         bar.low_ = required(call, &row, "low");
         bar.close_ = required(call, &row, "close");
@@ -1150,7 +1177,7 @@ public:
 
   atl::Result<atl::HoldingsSnapshot> holdings() {
     return attempt<atl::HoldingsSnapshot>([&] {
-      const auto& call = spec_->holdings_;
+      const auto& call = chosen(spec_->holdings_, {});
       const atl::Currency currency(spec_->currency_);
       atl::HoldingsSnapshot out;
       listing(call, {}, [&](const json::value& row) {
@@ -1180,7 +1207,7 @@ public:
     return attempt<atl::Instrument>([&] {
       Values values;
       values.text_[Name::SYMBOL] = id.symbol_;
-      const auto& call = spec_->instrument_;
+      const auto& call = chosen(spec_->instrument_, {});
       const auto http = read(call, values, {});
       const Reply reply(http);
       same_symbol(call, reply.root(), id.symbol_);
@@ -1203,7 +1230,7 @@ public:
       if (!spec_->buying_power_) {
         refuse("buying_power_unsupported", spec_->name_ + " gives no buying power");
       }
-      const auto& call = *spec_->buying_power_;
+      const auto& call = chosen(*spec_->buying_power_, {});
       const bool stated = find_word(call, "currency") != nullptr;
       if (!stated && currency.str() != spec_->currency_) {
         refuse("unsupported_currency", spec_->name_ + " gives buying power in " + spec_->currency_ + " only");
@@ -1226,8 +1253,8 @@ public:
 
   atl::Result<std::string> place(const atl::OrderRequest& order) {
     return attempt<std::string>([&] {
-      const auto& call = spec_->place_;
       Values values = order_values(order);
+      const auto& call = chosen(spec_->place_, values);
       values.text_[Name::QUANTITY] = order.quantity_.str();
       if (order.type_ == atl::OrderType::LIMIT) {
         if (!order.price_) {
@@ -1267,7 +1294,7 @@ public:
       if (placed.type_ == atl::OrderType::LIMIT && placed.price_) {
         values.text_[Name::PRICE] = placed.price_->str();
       }
-      write(spec_->cancel_, values);
+      write(chosen(spec_->cancel_, values), values);
       return true;
     });
     return done ? std::nullopt : std::optional<atl::BrokerError>(std::move(done.error()));
@@ -1562,7 +1589,7 @@ private:
         }
       }
     }
-    const bool token = spec_->token_ && &call == &*spec_->token_;
+    const bool token = spec_->token_ && call.name_ == spec_->token_->name_;
     for (const auto* headers : {&spec_->headers_, &call.headers_}) {
       if (token && headers == &spec_->headers_) {
         continue;
@@ -1699,7 +1726,7 @@ private:
     if (!spec_->token_ || (token_ && (!expires_ || now_() + std::chrono::minutes(5) < *expires_))) {
       return;
     }
-    const auto& call = *spec_->token_;
+    const auto& call = chosen(*spec_->token_, {});
     const auto failed_token = [](std::string why) {
       atl::BrokerError error;
       error.category_ = atl::ErrorCategory::AUTHENTICATION;
@@ -1862,6 +1889,16 @@ private:
     if (found == Found::UNMATCHED) {
       throw Unmatched(word.word_ + ": no row matches");
     }
+    if (word.format_ == Format::UNLESS_FIELD) {
+      const auto equals = word.pattern_.find('=');
+      const json::value* other = nullptr;
+      if (
+        find(root, word.pattern_.substr(0, equals), other) == Found::VALUE &&
+        text_of(*other) == word.pattern_.substr(equals + 1)
+      ) {
+        return nullptr;
+      }
+    }
     return value;
   }
 
@@ -1927,6 +1964,39 @@ private:
       throw std::runtime_error(std::string(word) + " is missing");
     }
     return *got;
+  }
+
+  /** The case of a call these values and the environment choose, or the call. */
+  const Call& chosen(const Call& call, const Values& values) const {
+    const auto interval = values.text_.find(Name::INTERVAL);
+    const auto day = [this](std::chrono::system_clock::time_point at) {
+      return local_date(at, offset(at));
+    };
+    for (const auto& one : call.cases_) {
+      if (
+        (one.when_env_.empty() || one.when_env_ == env_) &&
+        (one.when_interval_.empty() || (interval != values.text_.end() && interval->second == one.when_interval_)) &&
+        (!one.when_today_ || !values.before_ || day(*values.before_) == day(now_()))
+      ) {
+        return one;
+      }
+    }
+    return call;
+  }
+
+  /** Whether a row's fields hold a condition's texts. */
+  bool row_holds(const Pred& pred, const json::value& row) const {
+    for (const auto& cond : pred) {
+      const json::value* value = nullptr;
+      const auto written = find(&row, cond.path_, value) == Found::VALUE ? text_of(*value) : std::nullopt;
+      const bool any = std::any_of(cond.lits_.begin(), cond.lits_.end(), [&](const Lit& lit) {
+        return (lit.env_.empty() || lit.env_ == env_) && written && *written == lit.text_;
+      });
+      if (!any) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** The market's offset from UTC at an instant. */
@@ -2055,7 +2125,8 @@ private:
     return written;
   }
 
-  atl::Result<std::vector<atl::OrderSnapshot>> orders(const Call& call, const Values& values) {
+  atl::Result<std::vector<atl::OrderSnapshot>> orders(const Call& given, const Values& values) {
+    const auto& call = chosen(given, values);
     return attempt<std::vector<atl::OrderSnapshot>>([&] {
       std::vector<atl::OrderSnapshot> out;
       listing(call, values, [&](const json::value& row) {

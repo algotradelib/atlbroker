@@ -13,7 +13,7 @@ intervals = ["1m", "1d"]
 key = {}
 
 [hosts]
-rest = "https://api.forms.test"
+rest = { real = "https://api.forms.test", demo = "https://demo.forms.test" }
 
 [headers]
 X-Key = "{login.key}"
@@ -40,12 +40,26 @@ path = "/quote"
 request = { code = "X{symbol}", ts = "{now epoch ms}" }
 response."data.0" = { code = "symbol from X{}", last = "price unsigned", vol = "volume unless 0" }
 
+[quote.demo]
+path = "/demo/quote"
+
 [bars]
 method = "GET"
 path = "/bars"
 paging = "bars"
 request = { code = "{symbol}", count = "{count left + 1 max 3}", to = "{before - 1s RFC 3339 or now}", day = "{before - 100d YYYYMMDD or today}" }
-response.rows = { t = "time epoch ms", o = "open", h = "high", l = "low", c = "close", v = "volume" }
+response.rows = { t = "time epoch ms", o = "open unless m=Y", h = "high", l = "low", c = "close", v = "volume" }
+order = "newest first"
+in_progress = "dropped"
+skip = { t = "" }
+
+[bars."1d"]
+path = "/daily"
+stamp = "close"
+adjusted = false
+
+[bars."1d today"]
+path = "/today"
 
 [holdings]
 method = "GET"

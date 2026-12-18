@@ -1,6 +1,6 @@
 //! The operations' sections and `[token]`: where a call goes and what it sends.
 
-use super::hosts::ENVIRONMENTS;
+use super::hosts::{ENVIRONMENTS, INTERVALS};
 use super::outcomes::{Pred, Refusal};
 use super::tables::Mapped;
 use super::template::Template;
@@ -100,6 +100,49 @@ pub struct Call {
     pub whole_holding: bool,
     /// What a row pick with no row reads as: `fail`, `not_listed` or `zero`.
     pub no_match: Option<String>,
+    /// Where this call replaces the one it is a case of.
+    pub when: When,
+    /// Calls that replace this one, the most words first.
+    pub cases: Vec<Call>,
+    /// Bars: `stamp = "close"`, `in_progress = "dropped"`, `adjusted = false`, `order = "newest first"`.
+    pub close_stamp: bool,
+    pub drop_in_progress: bool,
+    pub never_adjusted: bool,
+    pub newest_first: bool,
+    /// Rows left out.
+    pub skip: Option<Pred>,
+}
+
+/// A case's interval, environment and `today`, a bound in today's market day or none.
+#[derive(Clone, Debug, Default)]
+pub struct When {
+    pub interval: Option<String>,
+    pub env: Option<&'static str>,
+    pub today: bool,
+}
+
+impl When {
+    /// The case a key names, such as `"1m"`, `demo` or `"1m today"`.
+    fn of(key: &str, op: Option<Op>) -> Option<When> {
+        let bars = op == Some(Op::Bars);
+        let mut when = When::default();
+        for word in key.split(' ') {
+            if let Some(env) = ENVIRONMENTS.iter().find(|e| **e == word) {
+                when.env = Some(when.env.is_none().then_some(*env)?);
+            } else if bars && INTERVALS.contains(&word) && when.interval.is_none() {
+                when.interval = Some(word.to_string());
+            } else if bars && word == "today" && !when.today {
+                when.today = true;
+            } else {
+                return None;
+            }
+        }
+        Some(when)
+    }
+
+    fn words(&self) -> usize {
+        usize::from(self.interval.is_some()) + usize::from(self.env.is_some()) + usize::from(self.today)
+    }
 }
 
 impl Call {
@@ -135,6 +178,21 @@ impl Reader<'_> {
         if matches!(op, Some(Op::Quote | Op::Instrument | Op::BuyingPower)) {
             known.push("no_match");
         }
+        if op == Some(Op::Bars) {
+            known.extend(["stamp", "in_progress", "adjusted", "order", "skip"]);
+        }
+        // A table named by an interval, an environment or `today` is a case: the call with its keys in place.
+        let (cases, rest): (Vec<&Entry>, Vec<&Entry>) = entry
+            .value
+            .entries()
+            .unwrap_or_default()
+            .iter()
+            .partition(|e| matches!(e.value.kind, Kind::Table(_)) && When::of(&e.key, op).is_some());
+        let mut base = entry.clone();
+        if !cases.is_empty() {
+            base.value.kind = Kind::Table(rest.iter().map(|e| (*e).clone()).collect());
+        }
+        let entry = &base;
         let mut call = Call {
             op,
             section: section.clone(),
@@ -153,7 +211,42 @@ impl Reader<'_> {
             incomplete: None,
             whole_holding: false,
             no_match: None,
+            when: When::default(),
+            cases: vec![],
+            close_stamp: false,
+            drop_in_progress: false,
+            never_adjusted: false,
+            newest_first: false,
+            skip: None,
         };
+        for case in &cases {
+            let mut merged: Vec<Entry> = rest
+                .iter()
+                .filter(|e| !case.value.entries().unwrap_or_default().iter().any(|c| c.key == e.key))
+                .map(|e| (*e).clone())
+                .collect();
+            merged.extend(case.value.entries().unwrap_or_default().iter().cloned());
+            let named = Entry {
+                key: format!("{}.\"{}\"", entry.key, case.key),
+                key_span: case.key_span,
+                value: Node {
+                    span: case.value.span,
+                    kind: Kind::Table(merged),
+                },
+            };
+            // What the call's own keys get wrong is reported once, for the call.
+            let reported = self.diags.len();
+            let mut one = self.call(&named, op);
+            let inside = |s: Span| s.start >= case.key_span.start && s.end <= case.value.span.end;
+            let mut index = reported;
+            self.diags.retain(|d| {
+                index += 1;
+                index <= reported || inside(d.span)
+            });
+            one.when = When::of(&case.key, op).unwrap_or_default();
+            call.cases.push(one);
+        }
+        call.cases.sort_by_key(|c| std::cmp::Reverse(c.when.words()));
         let Some(entries) = self.table(&entry.value, &entry.key, &known) else {
             return call;
         };
@@ -280,6 +373,43 @@ impl Reader<'_> {
                     None => {}
                 },
                 "ok" => call.ok = self.pred(&e.value, &what),
+                "stamp" | "in_progress" | "order" => {
+                    let (choices, flag): (&[&str], &mut bool) = match e.key.as_str() {
+                        "stamp" => (&["open", "close"], &mut call.close_stamp),
+                        "in_progress" => (&["dropped"], &mut call.drop_in_progress),
+                        _ => (&["newest first"], &mut call.newest_first),
+                    };
+                    match self.str_of(&e.value, &what) {
+                        Some(v) if choices.contains(&v) => *flag = v != "open",
+                        Some(v) => self.error(
+                            Code::UnknownValue,
+                            format!("{what} is {}, not `{v}`", choices.join(" or ")),
+                            e.value.span,
+                            "here",
+                        ),
+                        None => {}
+                    }
+                }
+                "adjusted" => match e.value.kind {
+                    Kind::Bool(false) => call.never_adjusted = true,
+                    _ => self.error(
+                        Code::BadValue,
+                        format!("{what} is false, for bars never adjusted"),
+                        e.value.span,
+                        "here",
+                    ),
+                },
+                "skip" => {
+                    call.skip = self.pred(&e.value, &what);
+                    if let Some(c) = call.skip.iter().flat_map(|p| &p.conds).find(|c| c.key == "status") {
+                        self.error(
+                            Code::BadValue,
+                            "a skipped row is chosen by its fields, not a status",
+                            c.span,
+                            "here",
+                        );
+                    }
+                }
                 "refused" if sided => call.refused = self.refusals(&e.value, &format!("{}.refused", entry.key)),
                 "refused" => {
                     let message = if op.is_some_and(Op::is_listing) {

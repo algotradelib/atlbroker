@@ -64,7 +64,8 @@ A table under a field holds the fields of an object, or of each row when the fie
 A word that is a date or a time is followed by its [format](calls.md#formats).
 A word whose path goes through a value that is not an object, such as a list where the spec reads an object, fails the read; see [Paths](#paths) for lists.
 A field may be read as a list of words, and a number word read from several fields is their sum: `free = ["sellable", "quantity"], locked = "quantity"`.
-A number word may be followed by `unsigned`, which drops its sign, or `unless 0`, which reads a zero as absent.
+A number word may be followed by `unsigned`, which drops its sign, `unless 0`, which reads a zero as absent, or `unless FIELD=TEXT`, absent where the row's field is that text, as `open unless mod_yn=Y`.
+A bar's `open` may be absent.
 `symbol` may be followed by a form: `KRW-{}` adds text around the reply's, and `from A{}` takes it away where it is there and drops everything from a `_`.
 A `symbol` read by quote, bars or instrument is the asked symbol, or the read fails.
 A number is read exactly as written, with its exponent if it has one, and never through binary floating point.

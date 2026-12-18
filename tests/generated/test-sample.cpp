@@ -918,3 +918,66 @@ TEST_CASE("a date range is sent as the market's instants and a list repeats its 
   CHECK(script->sent_[0].target_ == "/history?from=2026-03-02T04%3A59%3A59Z&to=2026-03-03T05%3A00%3A00Z" + states);
   CHECK(script->sent_[1].target_ == "/history?from=2026-07-01T03%3A59%3A59Z&to=2026-07-03T04%3A00%3A00Z" + states);
 }
+
+atl::BarQuery bars_of(atl::BarInterval interval, int count) {
+  atl::BarQuery query;
+  query.instrument_ = us("AAPL");
+  query.interval_ = interval;
+  query.count_ = count;
+  return query;
+}
+
+TEST_CASE("a call case replaces the call for an interval a bound today and an environment", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(200, R"({"rows":[{"t":1772323200000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})");
+  script->add(200, R"({"rows":[{"t":1772323200000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})");
+  auto daily = bars_of(atl::BarInterval::ONE_DAY, 1);
+  daily.adjusted_ = true;
+  const auto today = client->bars(daily);
+  daily.before_ = noon() - std::chrono::hours(72);
+  const auto earlier = client->bars(daily);
+  REQUIRE(today);
+  REQUIRE(earlier);
+  CHECK(earlier.value().stamp_ == atl::BarStamp::CLOSE);
+  CHECK(!earlier.value().adjusted_);
+  CHECK(script->sent_[0].target_.rfind("/today?", 0) == 0);
+  CHECK(script->sent_[1].target_.rfind("/daily?", 0) == 0);
+
+  auto demo_script = std::make_shared<Script>();
+  forms::Config settings;
+  settings.env_ = "demo";
+  settings.login_.key_ = "K";
+  auto demo = connect<Forms>(demo_script, settings);
+  demo_script->add(200, R"({"data":[{"code":"XAAPL","last":"1"}]})");
+  REQUIRE(demo->quote(us("AAPL")));
+  CHECK(demo_script->sent_[0].target_.rfind("/demo/quote?", 0) == 0);
+}
+
+TEST_CASE("a bar row may be skipped lack its open or be still forming", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(
+    200,
+    R"({"rows":[{"t":1772467170000,"o":"1","h":"2","l":"1","c":"2","v":"9"},{"t":""},)"
+    R"({"t":1772467080000,"o":"1","h":"2","l":"1","c":"2","v":"9","m":"Y"},)"
+    R"({"t":1772467020000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})"
+  );
+  const auto series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2));
+  REQUIRE(series);
+  REQUIRE(series.value().bars_.size() == 2);
+  CHECK(series.value().bars_[0].open_);
+  CHECK(!series.value().bars_[1].open_);
+  CHECK(series.value().bars_[1].timestamp_ == noon() - std::chrono::seconds(120));
+}
+
+TEST_CASE("bars newest first fail when a row is not older", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(
+    200,
+    R"({"rows":[{"t":1772460000000,"o":"1","h":"2","l":"1","c":"2","v":"9"},)"
+    R"({"t":1772460060000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})"
+  );
+  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2)));
+}
