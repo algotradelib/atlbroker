@@ -16,7 +16,7 @@ rate_limited = { status = 429 }
 | Key | Value |
 | --- | --- |
 | `ok` | the replies that are a success, as [conditions](#conditions); required |
-| `code` | the field that holds an error's code; a pattern after a space cuts the code from its text, `"return_msg ({}:"` reading `E1` in `[2000](E1:text)` |
+| `code` | the field that holds an error's code; a pattern after a space cuts the code from its text, `"return_msg [2000]({}:*)"` reading `E1` in `[2000](E1:text)`, the text starting with what is before `{}` and ending with what is after `*` |
 | `message` | the field that holds an error's text |
 | `unauthorized` | the replies that say the token or the login is refused, conditions or a list of them |
 | `rate_limited` | the replies that say to wait, conditions or a list of them |
@@ -123,13 +123,15 @@ A refusal may be a status alone where the broker refuses before any route, such 
 `acknowledgement` names the fields that carry an acknowledgement, and the forms in which they are empty: `""` is absent or the empty text, and `0` is also a number zero or a text of zeros.
 The fields of every refusal of a call count for each of them: a reply with any of them outside its empty forms is no refusal of that call.
 A status-only refusal is the exception when the reply cannot be read, and is then an HTTP error with its status.
-`"present"` makes any value of the field, a zero or `""` too, an acknowledgement.
+`"0"` is also a text of zeros, but not a number zero: any other kind of value is an acknowledgement.
 
 A refusal is an invalid argument, or `as = "authentication"` or `as = "rate limit"`; `opposing = true` says an order of the other side waits.
 `unknown`, a key of place and cancel, lists replies whose outcome is unknown even where a refusal matches them, as `unknown = { code = ["-1007"] }`.
 
 No reply may be both a success and a refusal: a refusal states a status or a field value that `ok` cannot have, in each environment.
-A success's statuses are the 2xx ones `ok` lists, and a condition with no value for an environment keeps nothing apart there.
+A success's statuses are the 2xx ones `ok` lists, and a condition of `ok` with no value for an environment keeps nothing apart there.
+A refusal with a condition that has no value for an environment never holds there, and `is` keeps nothing apart.
+Refusals are tried in the order written: a throttling code is written before an authentication one that a reply may also match.
 
 ## Order references
 

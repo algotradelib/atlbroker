@@ -206,6 +206,8 @@ struct Cond {
   bool status_{false};
   std::string path_;
   std::vector<Lit> lits_;
+  /** @brief The reply's code, as `[response] code` reads it. */
+  bool code_{false};
 };
 
 /** @brief Conditions that must all hold. */
@@ -215,8 +217,8 @@ using Pred = std::vector<Cond>;
 struct Ack {
   std::string path_;
   bool zero_{false};
-  /** @brief Any value acknowledges, a zero or `""` included. */
-  bool present_{false};
+  /** @brief A number zero is empty too, not only a text of zeros. */
+  bool number_zero_{false};
 };
 
 /** @brief A reply that proves an order was declined. */
@@ -1826,7 +1828,7 @@ private:
       if (!cond.status_ && cond.path_.empty()) {
         // A condition with no path is on the body: `empty` where it has no bytes, `any` always.
         written = reply.http_.body().empty() ? "empty" : "";
-      } else if (!cond.status_ && cond.path_ == spec_->code_) {
+      } else if (cond.code_) {
         written = code_of(reply);
       } else if (!cond.status_) {
         written = reply.text(cond.path_);
@@ -1841,7 +1843,7 @@ private:
           any = any || (lit.is_ == "absent" && found == Found::ABSENT) ||
             (found == Found::VALUE &&
               ((lit.is_ == "object" && value->is_object()) ||
-                (lit.is_ == "text" && value->is_string() && !fraction(*value) && !value->as_string().empty())));
+                (lit.is_ == "text" && value->is_string() && !value->as_string().empty())));
           continue;
         }
         const bool body = !cond.status_ && cond.path_.empty() && lit.text_ == "any";
@@ -1862,14 +1864,25 @@ private:
     if (!written || brace == std::string::npos) {
       return written;
     }
-    const auto before = spec_->code_pattern_.substr(0, brace);
-    const auto after = spec_->code_pattern_.substr(brace + 2);
-    const auto from = written->find(before);
-    const auto to = from == std::string::npos ? from : written->find(after, from + before.size());
-    if (to == std::string::npos) {
+    // `before{}after*tail`: the text starts with `before`, and with a star ends with `tail` after some text.
+    const std::string_view pattern(spec_->code_pattern_);
+    const auto before = pattern.substr(0, brace);
+    auto after = pattern.substr(brace + 2);
+    const auto star = after.find('*');
+    const auto tail = star == std::string_view::npos ? std::string_view() : after.substr(star + 1);
+    after = after.substr(0, star);
+    const std::string_view text(*written);
+    const auto to = text.find(after, before.size());
+    if (text.substr(0, before.size()) != before || to == std::string_view::npos || to == before.size()) {
       return std::nullopt;
     }
-    return written->substr(from + before.size(), to - from - before.size());
+    const auto rest = text.substr(to + after.size());
+    if (
+      star != std::string_view::npos && (rest.size() <= tail.size() || rest.substr(rest.size() - tail.size()) != tail)
+    ) {
+      return std::nullopt;
+    }
+    return std::string(text.substr(before.size(), to - before.size()));
   }
 
   bool success(const Call& call, const Reply& reply) const {
@@ -2047,7 +2060,7 @@ private:
       if (found == Found::ABSENT) {
         continue;
       }
-      if (found != Found::VALUE || ack.present_) {
+      if (found != Found::VALUE) {
         return false;
       }
       if (value->is_string() && !fraction(*value)) {
@@ -2060,7 +2073,7 @@ private:
       }
       const bool zero = (value->is_int64() && value->as_int64() == 0) ||
         (value->is_uint64() && value->as_uint64() == 0) || (fraction(*value) && number_of(*value)->coefficient() == 0);
-      if (!(ack.zero_ && zero)) {
+      if (!(ack.number_zero_ && zero)) {
         return false;
       }
     }

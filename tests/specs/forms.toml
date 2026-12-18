@@ -88,8 +88,9 @@ response = { id = "order_id" }
 unknown = { code = ["U1"] }
 
 [place.refused]
-declined = { status = 400, code = ["E1"], acknowledgement = { qty = "present" } }
+declined = { status = 400, code = ["E1"], acknowledgement = { qty = "0" } }
 demo_only = { status = 400, code = { demo = ["E9"] } }
+slow = { status = 401, code = ["SLOW"], as = "rate limit" }
 login = { status = 401, as = "authentication" }
 opposite = { status = 409, opposing = true }
 gone = { status = 404, msg = { is = "text" }, data = { is = ["absent", "object"] } }

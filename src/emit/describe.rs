@@ -282,7 +282,7 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         let acks: Vec<String> = r
             .acknowledgement
             .iter()
-            .map(|a| format!("{{{}, {}, {}}}", lit(&a.path), a.zero, a.present))
+            .map(|a| format!("{{{}, {}, {}}}", lit(&a.path), a.zero, a.number_zero))
             .collect();
         let category = match r.category.as_deref() {
             Some("authentication") => "AUTHENTICATION",
@@ -469,5 +469,10 @@ fn cond(spec: &Spec, c: &Cond, row: bool) -> String {
             }
         })
         .collect();
-    format!("engine::Cond{{{status}, {}, {{{}}}}}", lit(&path), lits.join(", "))
+    let code = !row && c.key == "code";
+    format!(
+        "engine::Cond{{{status}, {}, {{{}}}, {code}}}",
+        lit(&path),
+        lits.join(", ")
+    )
 }

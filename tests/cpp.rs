@@ -177,7 +177,7 @@ fn generated_headers() {
         "[login]\nkey = {}\nsecret = { secret = true }\n",
     );
     let mut ed = edit(&keyed, "name = \"forms\"", "name = \"edsign\"");
-    ed = edit(&ed, "code = \"code\"\n", "code = \"msg ({}:\"\n");
+    ed = edit(&ed, "code = \"code\"\n", "code = \"msg [2000]({}:*)\"\n");
     ed = edit(
         &ed,
         "[place]\nmethod = \"POST\"\n",

@@ -36,8 +36,8 @@ pub struct Ack {
     pub path: String,
     pub span: Span,
     pub zero: bool,
-    /// `"present"`: any value vetoes, a zero or `""` included.
-    pub present: bool,
+    /// `0`, not only `"0"`: a number zero is empty too.
+    pub number_zero: bool,
 }
 
 /// A reply that proves the broker declined the order.
@@ -288,7 +288,15 @@ impl Reader<'_> {
                         None => {}
                     }
                 } else if i.key == "opposing" {
-                    opposing = matches!(i.value.kind, Kind::Bool(true));
+                    match i.value.kind {
+                        Kind::Bool(b) => opposing = b,
+                        _ => self.error(
+                            Code::WrongType,
+                            format!("{what}.opposing is true or false"),
+                            i.value.span,
+                            "here",
+                        ),
+                    }
                 } else if let Some(c) = self.cond(i, &what) {
                     conds.push(c);
                 }
@@ -325,15 +333,15 @@ impl Reader<'_> {
                 _ => vec![&e.value],
             };
             let mut zero = false;
-            let mut present = false;
+            let mut number_zero = false;
             for f in forms {
                 match &f.kind {
                     Kind::Str(s) if s.is_empty() => {}
-                    Kind::Str(s) if s == "present" => present = true,
-                    Kind::Int(0) => zero = true,
+                    Kind::Str(s) if s == "0" => zero = true,
+                    Kind::Int(0) => (zero, number_zero) = (true, true),
                     _ => self.error(
                         Code::UnknownValue,
-                        "an acknowledgement's empty form is \"\" (absent or empty) or 0 (also all zeros); \"present\" makes any value one",
+                        "an acknowledgement's empty form is \"\" (absent or empty), \"0\" (a text of zeros) or 0 (also a number zero)",
                         f.span,
                         "here",
                     ),
@@ -343,7 +351,7 @@ impl Reader<'_> {
                 path: e.key.clone(),
                 span: e.key_span,
                 zero,
-                present,
+                number_zero,
             });
         }
         out
@@ -385,6 +393,14 @@ pub fn may_overlap(ok: &Pred, refusal: &Pred, env: &str, field_of: &dyn Fn(&str)
     if !a.iter().any(|(lo, hi)| b.iter().any(|(l2, h2)| lo <= h2 && l2 <= hi)) {
         return false;
     }
+    // A refusal's condition with no value in `env` never holds there.
+    if refusal
+        .conds
+        .iter()
+        .any(|c| c.key != "status" && lits_in(c, env).next().is_none())
+    {
+        return false;
+    }
     for x in ok.conds.iter().filter(|c| c.key != "status") {
         for y in refusal.conds.iter().filter(|c| c.key != "status") {
             if field_of(&x.key) != field_of(&y.key) {
@@ -395,7 +411,11 @@ pub fn may_overlap(ok: &Pred, refusal: &Pred, env: &str, field_of: &dyn Fn(&str)
                 continue;
             }
             let ys: Vec<&Lit> = ys.collect();
-            if !xs.any(|l| ys.contains(&l)) {
+            // A field's kind keeps nothing apart from a value.
+            if ys.iter().any(|l| matches!(l, Lit::Is(_))) {
+                continue;
+            }
+            if !xs.any(|l| matches!(l, Lit::Is(_)) || ys.contains(&l)) {
                 return false;
             }
         }
@@ -435,6 +455,20 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_for_one_environment_and_a_field_kind() {
+        let demo = sample_with(
+            "status = 400, code = [\"E1001\"]",
+            "status = 200, result = { demo = \"9\" }",
+        );
+        assert!(codes(&demo).is_empty());
+        let kind = sample_with(
+            "status = 400, code = [\"E1001\"]",
+            "status = 200, result = { is = \"text\" }",
+        );
+        assert_eq!(codes(&kind), [Code::OverlappingOutcomes]);
+    }
+
+    #[test]
     fn a_success_is_2xx_whatever_ok_lists() {
         let text = sample_with("status = 400, code = [\"E1001\"]", "status = 400, result = \"0\"")
             .replace("[place]\n", "[place]\nok = { status = [200, 400], result = \"0\" }\n");
@@ -459,7 +493,7 @@ mod tests {
     fn acknowledgements_have_typed_empty_forms() {
         let text = sample_with(
             "acknowledgement = { \"data.qty\" = 0 }",
-            "acknowledgement = { \"data.qty\" = \"0\" }",
+            "acknowledgement = { \"data.qty\" = \"none\" }",
         );
         assert_eq!(codes(&text), [Code::UnknownValue]);
     }

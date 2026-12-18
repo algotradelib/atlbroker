@@ -1174,7 +1174,7 @@ TEST_CASE("a refusal states its category and an opposing order and a code or a b
   script->add(409, R"({"code":"X"})");
   script->add(400, R"({"code":"U1"})");
   script->add(400, R"({"code":"E1","qty":0})");
-  script->add(400, R"({"code":"E1"})");
+  script->add(400, R"({"code":"E1","qty":"00"})");
   const auto login = client->place(buy());
   const auto opposite = client->place(buy());
   const auto unknown_code = client->place(buy());
@@ -1192,16 +1192,20 @@ TEST_CASE("a refusal states its category and an opposing order and a code or a b
   CHECK(outcome(declined) == SendOutcome::REJECTED);
 
   script->add(401, R"({"code":"L"})");
+  script->add(401, R"({"code":"SLOW"})");
   const auto named = client->place(buy());
   REQUIRE(!named);
   CHECK(named.error().category_ == atl::ErrorCategory::AUTHENTICATION);
+  const auto slow = client->place(buy());
+  REQUIRE(!slow);
+  CHECK(slow.error().category_ == atl::ErrorCategory::RATE_LIMIT);
 }
 
 TEST_CASE("a refusal may hold in one environment or by a field's kind and throttling reads before login", "[forms]") {
   auto script = std::make_shared<Script>();
   auto client = forms_client(script);
   script->add(400, R"({"code":"E9"})");
-  script->add(404, R"({"msg":"gone"})");
+  script->add(404, R"({"msg":"404"})");
   script->add(404, R"({"msg":"","data":[]})");
   script->add(403, R"({"code":"SLOW"})");
   CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
@@ -1231,8 +1235,10 @@ TEST_CASE("a code is cut from the message text", "[forms]") {
   auto script = std::make_shared<Script>();
   auto client = signed_client<EdSign>(script, std::string(data, static_cast<std::size_t>(size)));
   script->add(400, R"x({"msg":"[2000](E1:no funds)"})x");
+  script->add(400, R"x({"msg":"[2000](E1:no funds"})x");
   const auto declined = client->place(buy());
   REQUIRE(!declined);
   CHECK(declined.error().broker_code_ == "E1");
   CHECK(outcome(declined) == SendOutcome::REJECTED);
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
 }
