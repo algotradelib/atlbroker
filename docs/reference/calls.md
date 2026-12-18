@@ -53,6 +53,9 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `status` | the two listings: rules for a listed order's status, the first that holds giving it, as `[{ cncl_yn = "Y", is = "canceled" }, { compare = "filled > 0", is = "partially filled" }, { read = "acpt_tp" }]`; a rule's row conditions and its `compare`, of number words or 0 with `=`, `<` or `>`, must all hold; `is` is the status, and `read` the word a field's table gives it, a code the table lacks going on to the next rule; no rule holding is unknown |
 | `max_count` | bars: the most a query asks for without paging through; more is refused before sending |
 | `max_days` | order history: the most dates one request covers; a longer range is refused before sending, and with one date a time alone is dated by it |
+| `constant` | instrument and the two listings: a word's value where the reply reads none, as `{ session = "regular" }` or `{ security_type = "crypto" }` |
+| `totals` | holdings: by currency, the paths from the first page's root of `purchase_value`, `market_value` and `profit_loss`, as `{ KRW = { purchase_value = "output2.0.pchs_amt_smtl_amt", ... } }`; a currency whose fields are all absent or null has no total, and one with some of them fails the read |
+| `average` | the two listings: where no `average_price` is read, the average is `filled_amount` over `filled` to this many decimals, as `8`; the filled amount then counts only where something is filled and it is not below zero |
 | `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished; resting sells are deducted where the call reads `sellable` |
 | `decimals` | place: the most decimals of `quantity` and `price`, as `{ quantity = 8 }` |
 | `on_tick` | place: `true`, a price off `[market]`'s `price_rule` is refused |
@@ -198,7 +201,7 @@ Two fields may send the same value in codes of their own, such as a path segment
 | Value | Words |
 | --- | --- |
 | `{side}` | `buy`, `sell` |
-| `{order_type}` | `limit`, `market`, `conditional limit`, `best limit`, `primary limit`, `mid price`, `stop limit` |
+| `{order_type}` | `limit`, `market`, `conditional limit`, `best limit`, `primary limit`, `mid price`, `stop limit`, `closing price` |
 | `{time_in_force}` | `day`, `ioc`, `fok`, `gtc` |
 | `{interval}` | `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h`, `1d` |
 | `{adjusted}` | `adjusted`, `unadjusted` |
@@ -219,3 +222,13 @@ A code with a list of words is sent for each of them, and read as none, since th
 `omit` lists words that leave the field out.
 A pair word such as `limit ioc` holds an order type and a time in force: the field sends `{order_type}`, and a placement takes only the pairs the table holds; a reply reads the pair as either word.
 `contains` reads a reply's text as the code it holds, such as `+매수정정` as `매수`.
+A pair read from a reply may end in a session after a comma, `"07" = { read = "limit day, after hours auction" }`; a field read as `session` reads a pair without one as `regular`, and a code its table lacks as unknown.
+
+| Reply word | Words |
+| --- | --- |
+| `session` | `regular`, `opening auction`, `closing auction`, `pre market`, `after hours`, `after hours auction`, `after market`, `gtp` |
+| `security_type` | `stock`, `foreign stock`, `depositary receipt`, `infrastructure fund`, `reit`, `etf`, `foreign etf`, `etn`, `stock warrant`, `crypto` |
+| `listing` | `scheduled`, `active`, `delisted` |
+| `venue` | as `{venue}` |
+
+A `segment` table gives any text, and a code it lacks is read as written, as `KONEX`.

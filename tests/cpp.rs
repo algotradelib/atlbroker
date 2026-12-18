@@ -334,6 +334,41 @@ fn generated_headers() {
     );
     ahead = edit(&ahead, "max_pages = 3\n", "max_pages = 3\npage_size = 2\n");
     generate(&out, "ahead", &ahead, &[]);
+    // The words the library's types hold, on a KR market.
+    let mut words = edit(&forms, "name = \"forms\"", "name = \"words\"");
+    words = edit(
+        &words,
+        "country = \"US\"\nvenue = \"unspecified\"\ncurrency = \"USD\"\n",
+        "country = \"KR\"\nvenue = \"COMBINED\"\ncurrency = \"KRW\"\nprice_rule = \"krx\"\n",
+    );
+    words = edit(
+        &words,
+        "vol = \"volume unless 0\" }",
+        "vol = \"volume unless 0\", bid = \"bid\", ask = \"ask\", bq = \"bid_quantity\", aq = \"ask_quantity\" }",
+    );
+    words = edit(
+        &words,
+        "response.rows = { asset = \"symbol KRW-{}\", free = [\"sellable\", \"quantity\"], locked = \"quantity\" }\n",
+        "response.rows = { asset = \"symbol\", free = [\"sellable\", \"quantity\"], avg = \"average_price\", rt = \"return percent\", ctry = \"country\", cur = \"currency\" }\n\
+         totals = { KRW = { purchase_value = \"sum.p\", market_value = \"sum.m\", profit_loss = \"sum.l\" }, USD = { purchase_value = \"usd.p\", market_value = \"usd.m\", profit_loss = \"usd.l\" } }\n",
+    );
+    words = edit(
+        &words,
+        "{ ticker = \"symbol\", name = \"name\" }",
+        "{ ticker = \"symbol\", name = \"name\", en = \"english_name\", isin = \"isin\", mkt = \"segment\", kind = \"security_type\", st = \"listing\" }",
+    );
+    words = edit(
+        &words,
+        "ord = \"order_type\", tif = \"time_in_force\", qty = \"quantity\", at = \"ordered_at epoch ms\" }\n",
+        "ord = [\"order_type\", \"time_in_force\", \"session\"], qty = \"quantity\", at = \"ordered_at epoch ms\", trig = \"trigger_price\", cx = \"canceled_at epoch ms\", fx = \"filled_at epoch ms\", fee = \"commission\", tax = \"tax\", amt = \"filled_amount\", done = \"filled\", ctry = \"country\" }\n\
+         constant = { venue = \"KRX\" }\naverage = 2\n",
+    );
+    words = edit(
+        &words,
+        "\"02\" = \"market ioc\" }",
+        "\"02\" = \"market ioc\", \"07\" = { read = \"limit day, after hours auction\" } }\nmkt = { STK = \"KOSPI\" }\nkind = { EF = \"etf\" }\nst = { L = \"active\" }",
+    );
+    generate(&out, "words", &words, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),
         "buying_power",

@@ -227,6 +227,7 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         let (format, pattern) = match &m.form {
             None => format(m.format.as_ref()),
             Some(Form::UnlessZero) => ("UNLESS_ZERO", String::new()),
+            Some(Form::Percent) => ("PERCENT", String::new()),
             Some(Form::OrFilled) => ("OR_FILLED", String::new()),
             Some(Form::UnlessField(c)) => ("UNLESS_FIELD", c.clone()),
             Some(Form::WhenField(c)) => ("WHEN_FIELD", c.clone()),
@@ -309,6 +310,22 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
             _ => "FAIL",
         };
         o.line(&format!("{at}.no_match_ = engine::NoMatch::{no_match};"));
+    }
+    for (word, text, _) in &c.constants {
+        o.line(&format!("{at}.constants_[{}] = {};", lit(word), lit(text)));
+    }
+    for (currency, paths) in &c.totals {
+        let path = |name: &str| paths.iter().find(|(k, _)| k == name).map_or("", |(_, p)| p.as_str());
+        o.line(&format!(
+            "{at}.totals_.push_back({{{}, {}, {}, {}}});",
+            lit(currency),
+            lit(path("purchase_value")),
+            lit(path("market_value")),
+            lit(path("profit_loss"))
+        ));
+    }
+    if let Some(n) = c.average {
+        o.line(&format!("{at}.average_ = {n};"));
     }
     if c.whole_holding {
         o.line(&format!("{at}.whole_holding_ = true;"));

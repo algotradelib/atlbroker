@@ -75,6 +75,8 @@ enum class Format {
   /** @brief A listed order's quantity: the filled quantity where the field is absent. */
   OR_FILLED,
   UNLESS_ZERO,
+  /** @brief A percentage read as a ratio. */
+  PERCENT,
   /** @brief Absent where the row's field, before `=` in the pattern, is the text after it, or with `WHEN_FIELD` is not. */
   UNLESS_FIELD,
   WHEN_FIELD,
@@ -376,6 +378,18 @@ struct Call {
   std::string most_total_;
   /** @brief Place: an order holding every word of one entry (side, type, time in force, venue) is refused. */
   Varied<std::vector<std::string>> refuse_;
+  /** @brief A word's value where the reply reads none. */
+  std::map<std::string, std::string> constants_;
+  /** @brief Holdings: a currency's totals, read from the first page's root by these paths. */
+  struct Total {
+    std::string currency_;
+    std::string purchase_;
+    std::string market_;
+    std::string profit_loss_;
+  };
+  std::vector<Total> totals_;
+  /** @brief Listings: the average as filled amount over filled, to this many decimals, where none is read; -1 for none. */
+  int average_{-1};
 };
 
 /** @brief A read made before an order is placed; the order is sent only where it succeeds and its reply holds. */
@@ -1207,8 +1221,9 @@ inline std::string word_of(atl::OrderType type) {
       return "mid price";
     case atl::OrderType::STOP_LIMIT:
       return "stop limit";
-    case atl::OrderType::UNKNOWN:
     case atl::OrderType::CLOSING_PRICE:
+      return "closing price";
+    case atl::OrderType::UNKNOWN:
       break;
   }
   return "";
@@ -1235,6 +1250,7 @@ inline atl::TimeInForce lasting_of(std::string_view word);
 /** @brief An order type's word, or the type of a pair such as `limit ioc`. */
 inline atl::OrderType type_of(std::string_view word) {
   using Type = atl::OrderType;
+  word = word.substr(0, word.find(','));
   const auto space = word.rfind(' ');
   if (space != std::string_view::npos && lasting_of(word.substr(space + 1)) != atl::TimeInForce::UNKNOWN) {
     word = word.substr(0, space);
@@ -1242,7 +1258,7 @@ inline atl::OrderType type_of(std::string_view word) {
   for (
     const auto type :
     {Type::LIMIT, Type::MARKET, Type::CONDITIONAL_LIMIT, Type::BEST_LIMIT, Type::PRIMARY_LIMIT, Type::MID_PRICE,
-      Type::STOP_LIMIT}
+      Type::STOP_LIMIT, Type::CLOSING_PRICE}
   ) {
     if (word_of(type) == word) {
       return type;
@@ -1254,6 +1270,7 @@ inline atl::OrderType type_of(std::string_view word) {
 /** @brief A time in force's word, or the time in force of a pair such as `limit ioc`. */
 inline atl::TimeInForce lasting_of(std::string_view word) {
   using Lasts = atl::TimeInForce;
+  word = word.substr(0, word.find(','));
   word = word.substr(word.rfind(' ') == std::string_view::npos ? 0 : word.rfind(' ') + 1);
   for (const auto lasts : {Lasts::DAY, Lasts::IMMEDIATE_OR_CANCEL, Lasts::FILL_OR_KILL, Lasts::GOOD_TILL_CANCELLED}) {
     if (word_of(lasts) == word) {
@@ -1261,6 +1278,61 @@ inline atl::TimeInForce lasting_of(std::string_view word) {
     }
   }
   return Lasts::UNKNOWN;
+}
+
+/** @brief The index of a word in its list, from 1, or 0 where it is none of them. */
+inline std::size_t index_of(std::string_view word, std::initializer_list<std::string_view> words) {
+  std::size_t at = 0;
+  for (const auto one : words) {
+    ++at;
+    if (one == word) {
+      return at;
+    }
+  }
+  return 0;
+}
+
+/** @brief The session after a pair's comma, or of a session word; a pair without one is regular, none unknown. */
+inline atl::OrderSession session_of(std::string_view word) {
+  using Session = atl::OrderSession;
+  const auto comma = word.find(", ");
+  const auto named = comma == std::string_view::npos ? word : word.substr(comma + 2);
+  static const Session sessions[] = {
+    Session::REGULAR, Session::OPENING_AUCTION, Session::CLOSING_AUCTION, Session::PRE_MARKET, Session::AFTER_HOURS,
+    Session::AFTER_HOURS_AUCTION, Session::AFTER_MARKET, Session::GTP
+  };
+  const auto at = index_of(
+    named,
+    {"regular", "opening auction", "closing auction", "pre market", "after hours", "after hours auction",
+      "after market", "gtp"}
+  );
+  if (at > 0) {
+    return sessions[at - 1];
+  }
+  const bool shape = type_of(word) != atl::OrderType::UNKNOWN || lasting_of(word) != atl::TimeInForce::UNKNOWN;
+  return comma == std::string_view::npos && shape ? Session::REGULAR : Session::UNKNOWN;
+}
+
+inline atl::SecurityType security_type_of(std::string_view word) {
+  const auto at = index_of(
+    word,
+    {"stock", "foreign stock", "depositary receipt", "infrastructure fund", "reit", "etf", "foreign etf", "etn",
+      "stock warrant", "crypto"}
+  );
+  return static_cast<atl::SecurityType>(at);
+}
+
+inline atl::InstrumentStatus listing_of(std::string_view word) {
+  return static_cast<atl::InstrumentStatus>(index_of(word, {"scheduled", "active", "delisted"}));
+}
+
+inline atl::Venue venue_of(std::string_view word) {
+  for (const auto venue : {atl::Venue::KRX, atl::Venue::NXT, atl::Venue::COMBINED}) {
+    if (atl::venue_name(venue) == word) {
+      return venue;
+    }
+  }
+  return atl::Venue::UNSPECIFIED;
 }
 
 /** @brief The value a part of a reference fills. */
@@ -1357,6 +1429,14 @@ public:
       out.instrument_ = id;
       out.last_price_ = required(call, reply.root(), "price");
       out.volume_ = number(call, reply.root(), "volume");
+      atl::TopOfBook top;
+      top.bid_price_ = number(call, reply.root(), "bid");
+      top.bid_quantity_ = number(call, reply.root(), "bid_quantity");
+      top.ask_price_ = number(call, reply.root(), "ask");
+      top.ask_quantity_ = number(call, reply.root(), "ask_quantity");
+      if (top.bid_price_ || top.ask_price_) {
+        out.top_of_book_ = top;
+      }
       out.currency_ =
         atl::Currency(find_word(call, "currency") ? required_text(call, reply.root(), "currency") : spec_->currency_);
       out.exchange_time_ = when(call, reply.root());
@@ -1470,20 +1550,52 @@ public:
       const auto& call = chosen(spec_->holdings_, {});
       const atl::Currency currency(spec_->currency_);
       atl::HoldingsSnapshot out;
-      listing(call, {}, [&](const json::value& row) {
-        atl::HoldingPosition position;
-        position.instrument_ = instrument_of(required_text(call, &row, "symbol"));
-        position.name_ = text(call, &row, "name").value_or("");
-        position.quantity_ = required(call, &row, "quantity");
-        position.sellable_quantity_ = number(call, &row, "sellable");
-        position.average_purchase_price_ = number(call, &row, "average_price").value_or(atl::Decimal64());
-        position.last_price_ = number(call, &row, "last_price").value_or(atl::Decimal64());
-        position.market_value_ = atl::Money{number(call, &row, "market_value").value_or(atl::Decimal64()), currency};
-        position.unrealized_profit_loss_ =
-          atl::Money{number(call, &row, "profit_loss").value_or(atl::Decimal64()), currency};
-        out.positions_.push_back(std::move(position));
-        return false;
-      });
+      const auto totals = [&](const json::value* root) {
+        for (const auto& total : call.totals_) {
+          std::vector<atl::Decimal64> read;
+          for (const auto* path : {&total.purchase_, &total.market_, &total.profit_loss_}) {
+            const json::value* value = nullptr;
+            if (find(root, *path, value) == Found::VALUE && !value->is_null()) {
+              const auto got = number_of(*value);
+              if (!got) {
+                throw std::runtime_error(*path + " is not a number");
+              }
+              read.push_back(*got);
+            }
+          }
+          if (read.size() == 3) {
+            out.totals_.push_back({atl::Currency(total.currency_), read[0], read[1], read[2]});
+          } else if (!read.empty()) {
+            throw std::runtime_error("the " + total.currency_ + " totals are read in part");
+          }
+        }
+      };
+      listing(
+        call, {},
+        [&](const json::value& row) {
+          atl::HoldingPosition position;
+          position.instrument_ = row_instrument(call, row);
+          const auto currency = row_currency(call, row);
+          position.name_ = text(call, &row, "name").value_or("");
+          position.quantity_ = required(call, &row, "quantity");
+          position.sellable_quantity_ = number(call, &row, "sellable");
+          position.average_purchase_price_ = number(call, &row, "average_price").value_or(atl::Decimal64());
+          position.last_price_ = number(call, &row, "last_price").value_or(atl::Decimal64());
+          position.market_value_ = atl::Money{number(call, &row, "market_value").value_or(atl::Decimal64()), currency};
+          position.unrealized_profit_loss_ =
+            atl::Money{number(call, &row, "profit_loss").value_or(atl::Decimal64()), currency};
+          position.unrealized_return_ = number(call, &row, "return").value_or(atl::Decimal64());
+          // Where the reply states no purchase value, it is the average times the quantity.
+          auto purchase = number(call, &row, "purchase_value");
+          if (!purchase && number(call, &row, "average_price")) {
+            purchase = atl::decimal_multiply(position.average_purchase_price_, position.quantity_);
+          }
+          position.purchase_value_ = atl::Money{purchase.value_or(atl::Decimal64()), currency};
+          out.positions_.push_back(std::move(position));
+          return false;
+        },
+        totals
+      );
       if (call.whole_holding_) {
         out.sellable_basis_.coverage_ = atl::SellableBasis::Coverage::WHOLE_HOLDING;
       }
@@ -1507,6 +1619,16 @@ public:
       atl::Instrument out;
       out.id_ = id;
       out.name_ = text(call, reply.root(), "name").value_or(id.symbol_);
+      out.english_name_ = text(call, reply.root(), "english_name").value_or("");
+      out.isin_ = text(call, reply.root(), "isin").value_or("");
+      // A segment code its table lacks keeps its own text.
+      auto segment = stated(call, reply.root(), "segment");
+      if (segment && segment->empty()) {
+        segment = text(call, reply.root(), "segment");
+      }
+      out.segment_ = atl::market_segment(segment.value_or(""));
+      out.type_ = security_type_of(stated(call, reply.root(), "security_type").value_or(""));
+      out.status_ = listing_of(stated(call, reply.root(), "listing").value_or(""));
       out.currency_ = atl::Currency(spec_->currency_);
       out.lot_size_ = number(call, reply.root(), "lot");
       if (!out.lot_size_ && !spec_->lot_.empty()) {
@@ -1516,7 +1638,7 @@ public:
         out.price_rule_.kind_ = atl::PriceRule::Kind::STATED;
         out.price_rule_.bands_.push_back({atl::Decimal64(), *tick});
         out.price_rule_.source_ = spec_->name_ + "'s instrument reply";
-      } else if (const auto rule = price_rule()) {
+      } else if (const auto rule = price_rule(out.type_)) {
         out.price_rule_ = *rule;
       }
       return out;
@@ -1713,9 +1835,9 @@ private:
   }
 
   /** The price rule the spec states, or none. */
-  std::optional<atl::PriceRule> price_rule() const {
+  std::optional<atl::PriceRule> price_rule(atl::SecurityType type = atl::SecurityType::STOCK) const {
     if (spec_->price_rule_ == "krx") {
-      return atl::krx::price_rule_for(atl::SecurityType::STOCK);
+      return atl::krx::price_rule_for(type);
     }
     if (spec_->price_rule_ == "us equity") {
       return atl::us::equity_price_rule();
@@ -1734,6 +1856,44 @@ private:
 
   atl::InstrumentId instrument_of(std::string symbol) const {
     return atl::InstrumentId{spec_->country_, spec_->venue_, std::move(symbol)};
+  }
+
+  /** A row's instrument, of the row's own country where it reads one, with no venue where that is another. */
+  atl::InstrumentId row_instrument(const Call& call, const json::value& row) const {
+    auto id = instrument_of(required_text(call, &row, "symbol"));
+    if (const auto country = text(call, &row, "country")) {
+      if (*country != "KR" && *country != "US") {
+        throw std::runtime_error("a row's country is " + *country + ", not KR or US");
+      }
+      const auto own = *country == "KR" ? atl::Country::KR : atl::Country::US;
+      if (own != id.country_) {
+        id = atl::InstrumentId{own, atl::Venue::UNSPECIFIED, id.symbol_};
+      }
+    }
+    return id;
+  }
+
+  atl::Currency row_currency(const Call& call, const json::value& row) const {
+    return atl::Currency(text(call, &row, "currency").value_or(spec_->currency_));
+  }
+
+  /** A word through its table, or the call's constant where the reply reads none. */
+  std::optional<std::string> stated(const Call& call, const json::value* root, std::string_view kind) const {
+    auto got = root == nullptr ? std::nullopt : word(call, *root, kind);
+    const auto constant = call.constants_.find(std::string(kind));
+    return got || constant == call.constants_.end() ? got : std::optional<std::string>(constant->second);
+  }
+
+  /** An instant word, in its format. */
+  std::optional<std::chrono::system_clock::time_point> at(
+    const Call& call, const json::value* root, std::string_view word
+  ) const {
+    const auto* found = find_word(call, word);
+    const auto written = found == nullptr ? std::nullopt : text(call, root, word);
+    if (!written || written->empty()) {
+      return std::nullopt;
+    }
+    return moment(parse_time(*written, found->format_, found->pattern_), true);
   }
 
   Values order_values(const atl::OrderRequest& order) const {
@@ -2280,7 +2440,10 @@ private:
 
   /** The error of a reply that is not a success; on a read only, it may be a refused login or a wait. */
   atl::BrokerError failed(const Call& call, const Reply& reply, bool order) {
-    atl::BrokerError error = unknown(call.name_ + " answered " + std::to_string(reply.status()), reply.status());
+    // An error a readable 2xx reply states carries no HTTP status, as the built-ins report it.
+    const bool stated = reply.status() >= 200 && reply.status() <= 299 && reply.root() != nullptr;
+    atl::BrokerError error =
+      unknown(call.name_ + " answered " + std::to_string(reply.status()), stated ? 0 : reply.status());
     if (!spec_->code_.empty()) {
       error.broker_code_ = code_of(reply).value_or("");
     }
@@ -2627,6 +2790,12 @@ private:
       if (got && one.format_ == Format::UNLESS_ZERO && got->coefficient() == 0) {
         got.reset();
       }
+      if (got && one.format_ == Format::PERCENT) {
+        if (got->scale() > 253) {
+          throw std::runtime_error(std::string(word) + " is out of range");
+        }
+        got = atl::Decimal64(got->coefficient(), static_cast<std::uint8_t>(got->scale() + 2));
+      }
       if (got && sum && !(sum = atl::decimal_add(*sum, *got))) {
         throw std::runtime_error(std::string(word) + " is out of range");
       }
@@ -2871,7 +3040,7 @@ private:
           throw Failure{atl::adapter::incomplete_listing(call.name_ + " listed an order its reference cannot name")};
         }
         order.order_id_ = *reference;
-        order.instrument_ = instrument_of(required_text(call, &row, "symbol"));
+        order.instrument_ = row_instrument(call, row);
         order.name_ = text(call, &row, "name").value_or("");
         const auto side = word(call, row, "side");
         if (side != std::optional<std::string>("buy") && side != std::optional<std::string>("sell")) {
@@ -2880,7 +3049,8 @@ private:
         order.side_ = *side == "buy" ? atl::OrderSide::BUY : atl::OrderSide::SELL;
         order.type_ = type_of(word(call, row, "order_type").value_or(""));
         order.time_in_force_ = lasting_of(word(call, row, "time_in_force").value_or(""));
-        order.session_ = atl::OrderSession::UNKNOWN;
+        order.session_ = session_of(stated(call, &row, "session").value_or(""));
+        order.venue_ = venue_of(stated(call, &row, "venue").value_or(""));
         order.status_ = call.status_.empty() ? status_of(word(call, row, "status").value_or("")) : ruled(call, row);
         const auto* quantity = find_word(call, "quantity");
         const auto stated = number(call, &row, "quantity");
@@ -2889,7 +3059,18 @@ private:
           required(call, &row, "filled");
         order.price_ = number(call, &row, "price");
         order.order_amount_ = number(call, &row, "amount");
-        order.currency_ = atl::Currency(spec_->currency_);
+        order.trigger_price_ = number(call, &row, "trigger_price");
+        order.currency_ = row_currency(call, row);
+        order.canceled_at_ = at(call, &row, "canceled_at");
+        order.execution_.filled_at_ = at(call, &row, "filled_at");
+        for (
+          const auto& [word, money] :
+          {std::pair{"commission", &order.execution_.commission_}, std::pair{"tax", &order.execution_.tax_}}
+        ) {
+          if (const auto amount = number(call, &row, word)) {
+            *money = atl::Money{*amount, order.currency_};
+          }
+        }
         if (const auto filled = number(call, &row, "filled")) {
           order.execution_.filled_quantity_ = *filled;
         } else if (const auto remaining = number(call, &row, "remaining")) {
@@ -2897,6 +3078,16 @@ private:
             atl::decimal_subtract(order.quantity_, *remaining).value_or(atl::Decimal64());
         }
         order.execution_.average_filled_price_ = number(call, &row, "average_price");
+        const auto amount = number(call, &row, "filled_amount");
+        const auto& filled = order.execution_.filled_quantity_;
+        // With `average`, an amount counts only for a fill, and a negative one is none.
+        if (amount && (call.average_ < 0 || (filled.coefficient() > 0 && amount->coefficient() >= 0))) {
+          order.execution_.filled_amount_ = atl::Money{*amount, order.currency_};
+          if (!order.execution_.average_filled_price_ && call.average_ >= 0) {
+            order.execution_.average_filled_price_ =
+              atl::decimal_divide(*amount, filled, static_cast<std::uint8_t>(call.average_));
+          }
+        }
         bool assumed = false;
         // A history of one day dates a time alone by that day.
         const auto day = values.from_ && values.from_ == values.to_ ? values.from_ : std::nullopt;
@@ -2914,7 +3105,9 @@ private:
    * @return The last cursor carried, where a partial listing stopped short.
    */
   template <class Take>
-  std::optional<std::string> listing(const Call& call, const Values& values, Take take) {
+  std::optional<std::string> listing(
+    const Call& call, const Values& values, Take take, const std::function<void(const json::value*)>& first = nullptr
+  ) {
     std::optional<std::chrono::system_clock::time_point> back = values.before_;
     const auto incomplete = [&](const std::string& why) {
       return Failure{atl::adapter::incomplete_listing(call.name_ + " is incomplete: " + why)};
@@ -2942,6 +3135,9 @@ private:
       sending.before_ = back;
       const auto http = read(call, sending, extra);
       const Reply reply(http);
+      if (page == 0 && first) {
+        first(reply.root());
+      }
       const json::value* rows = nullptr;
       const auto found = find(reply.root(), call.rows_, rows);
       const json::array none;

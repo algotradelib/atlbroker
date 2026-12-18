@@ -11,6 +11,7 @@
 #include <sideless.hpp>
 #include <strict.hpp>
 #include <variant.hpp>
+#include <words.hpp>
 
 #include <algotradelib/runner>
 
@@ -1051,6 +1052,13 @@ struct Ahead {
   using Request = ahead::engine::Request;
 };
 
+struct Words {
+  using Client = words::Client;
+  using Operations = words::Operations;
+  using Config = words::Config;
+  using Request = words::engine::Request;
+};
+
 struct Strict {
   using Client = strict::Client;
   using Operations = strict::Operations;
@@ -1773,6 +1781,7 @@ TEST_CASE("an envelope reads a later code field and may lack its success field",
   REQUIRE(!busy);
   CHECK(busy.error().category_ == atl::ErrorCategory::RATE_LIMIT);
   CHECK(busy.error().retry_after_ == std::chrono::seconds(4));
+  CHECK(busy.error().http_status_ == 0);
 }
 
 TEST_CASE("a token refusal keeps its status and code and a read refused by login drops the token", "[forms]") {
@@ -1807,4 +1816,81 @@ TEST_CASE("a short page ends a carried listing", "[listings]") {
   const auto day = atl::Date{2026, 3, 2};
   REQUIRE(client->order_history(day, day));
   CHECK(script->sent_.size() == 1);
+}
+
+TEST_CASE("replies give sessions venues instrument fields totals and a row's own country", "[forms]") {
+  auto script = std::make_shared<Script>();
+  words::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Words>(script, settings);
+  const atl::InstrumentId samsung{atl::Country::KR, atl::Venue::COMBINED, "005930"};
+  script->add(200, R"({"data":[{"code":"X005930","last":"70000","bid":"69900","ask":"70000","bq":"3","aq":"4"}]})");
+  const auto quote = client->quote(samsung);
+  REQUIRE(quote);
+  REQUIRE(quote.value().top_of_book_);
+  CHECK(quote.value().top_of_book_->bid_price_ == atl::Decimal64::parse("69900"));
+  CHECK(quote.value().top_of_book_->ask_quantity_ == atl::Decimal64::parse("4"));
+
+  script->add(
+    200,
+    R"({"result":[{"ticker":"005930","name":"S","en":"Samsung","isin":"KR7005930003","mkt":"STK","kind":"EF","st":"L"}]})"
+  );
+  script->add(200, R"({"result":[{"ticker":"005930","mkt":"KNX"}]})");
+  const auto etf = client->instrument(samsung);
+  REQUIRE(etf);
+  CHECK(etf.value().english_name_ == "Samsung");
+  CHECK(etf.value().isin_ == "KR7005930003");
+  CHECK(etf.value().segment_.str() == "KOSPI");
+  CHECK(etf.value().type_ == atl::SecurityType::ETF);
+  CHECK(etf.value().status_ == atl::InstrumentStatus::ACTIVE);
+  CHECK(etf.value().price_rule_.on_tick(atl::Decimal64::parse("70005")) == std::optional<bool>(true));
+  const auto other = client->instrument(samsung);
+  REQUIRE(other);
+  CHECK(other.value().segment_.str() == "KNX");
+  CHECK(other.value().type_ == atl::SecurityType::UNKNOWN);
+
+  script->add(
+    200,
+    R"({"sum":{"p":"1000","m":"1100","l":"100"},"usd":{"p":null,"m":null,"l":null},"rows":[)"
+    R"({"asset":"005930","free":"10","avg":"100","rt":"-12.5","ctry":"KR"},)"
+    R"({"asset":"AAPL","free":"1","avg":"200","rt":"3","ctry":"US","cur":"USD"}]})"
+  );
+  const auto held = client->holdings();
+  REQUIRE(held);
+  REQUIRE(held.value().totals_.size() == 1);
+  CHECK(held.value().totals_[0].market_value_ == atl::Decimal64::parse("1100"));
+  const auto& kr = held.value().positions_.at(0);
+  CHECK(kr.purchase_value_.amount_ == atl::Decimal64::parse("1000"));
+  CHECK(kr.unrealized_return_ == atl::Decimal64::parse("-0.125"));
+  CHECK(kr.instrument_.venue_ == atl::Venue::COMBINED);
+  const auto& us_row = held.value().positions_.at(1);
+  CHECK(us_row.instrument_.country_ == atl::Country::US);
+  CHECK(us_row.instrument_.venue_ == atl::Venue::UNSPECIFIED);
+  CHECK(us_row.purchase_value_.currency_ == atl::Currency::usd());
+  script->add(200, R"({"sum":{"p":"1"},"rows":[]})");
+  CHECK(!client->holdings());
+
+  script->add(
+    200,
+    R"({"rows":[{"id":"1","code":"005930","lbl":"BUY","ord":"07","qty":"10","at":"1772409600000","trig":"5",)"
+    R"("cx":"1772409700000","fx":"1772409650000","fee":"1.5","tax":"2","amt":"700","done":"10","ctry":"KR"},)"
+    R"({"id":"2","code":"005930","lbl":"SELL","ord":"11","qty":"1","at":"1772409600000","amt":"0","done":"0"}]})"
+  );
+  script->add(200, R"({"rows":[]})");
+  const auto day = atl::Date{2026, 3, 2};
+  const auto history = client->order_history(day, day);
+  REQUIRE(history);
+  REQUIRE(history.value().orders_.size() == 2);
+  const auto& late = history.value().orders_[0];
+  CHECK(late.session_ == atl::OrderSession::AFTER_HOURS_AUCTION);
+  CHECK(late.type_ == atl::OrderType::LIMIT);
+  CHECK(late.venue_ == atl::Venue::KRX);
+  CHECK(late.trigger_price_ == atl::Decimal64::parse("5"));
+  CHECK(late.canceled_at_ == std::chrono::system_clock::time_point(std::chrono::milliseconds(1772409700000)));
+  CHECK(late.execution_.filled_at_ == std::chrono::system_clock::time_point(std::chrono::milliseconds(1772409650000)));
+  CHECK(late.execution_.commission_->amount_ == atl::Decimal64::parse("1.5"));
+  CHECK(late.execution_.tax_->currency_ == atl::Currency::krw());
+  CHECK(late.execution_.average_filled_price_ == atl::Decimal64::parse("70"));
+  CHECK(history.value().orders_[1].session_ == atl::OrderSession::REGULAR);
+  CHECK(!history.value().orders_[1].execution_.filled_amount_);
 }

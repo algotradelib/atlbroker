@@ -70,6 +70,7 @@ A word that is a date or a time is followed by its [format](calls.md#formats).
 A word whose path goes through a value that is not an object, such as a list where the spec reads an object, fails the read; see [Paths](#paths) for lists.
 A field may be read as a list of words, and a number word read from several fields is their sum: `free = ["sellable", "quantity"], locked = "quantity"`.
 A number word may be followed by `unsigned`, which drops its sign, `unless 0`, which reads a zero as absent, or `unless FIELD=TEXT`, absent where the row's field is that text, as `open unless mod_yn=Y`, or `when FIELD=TEXT`, absent where it is not.
+`return` may be followed by `percent`, a percentage read as a ratio.
 `unsigned` may come before an `unless` form: `price unsigned unless 0`.
 A bar's `open` is required, unless its word has one of the `unless` forms or ends in `optional`: `open unsigned optional`.
 `required` at the end of a number word fails a row where its field is absent or null.
@@ -81,14 +82,14 @@ A number is read exactly as written, with its exponent if it has one, and never 
 | Section | Words (required in bold) |
 | --- | --- |
 | `[token]` | **token**, expires_in, expires_at (read first where the reply has both) |
-| `[quote]` | symbol, **price**, volume, date, time, currency |
+| `[quote]` | symbol, **price**, volume, date, time, currency, bid, ask, bid_quantity, ask_quantity |
 | `[bars]` | symbol, currency, **date** or **time**, **open**, **high**, **low**, **close**, **volume**, traded_value |
-| `[holdings]` | **symbol**, name, **quantity**, sellable, average_price, last_price, market_value, profit_loss |
-| `[instrument]` | symbol, name, lot, tick |
+| `[holdings]` | **symbol**, name, **quantity**, sellable, average_price, last_price, market_value, profit_loss, purchase_value, return, country, currency |
+| `[instrument]` | symbol, name, lot, tick, english_name, isin, segment, security_type, listing |
 | `[buying_power]` | **cash**, currency |
 | `[place]` | order_id, branch, symbol |
 | `[cancel]` | order_id, branch, symbol, time |
-| `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, **quantity**, price, amount, filled, remaining, rejected, average_price, ordered_at, date, time |
+| `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, session, venue, **quantity**, price, trigger_price, amount, filled, remaining, rejected, average_price, filled_amount, commission, tax, ordered_at, canceled_at, filled_at, date, time, country, currency |
 
 Buying power is asked for in `[market]`'s currency, or in those its `currencies` lists, `["KRW", "USD"]`; any other is refused before sending.
 It is in the currency its reply states where it reads `currency`, a reply without it failing, and otherwise in the one asked for.
@@ -96,7 +97,13 @@ A quote that reads `currency` is in the one it states; a series of bars is in it
 
 The two listings also read every part of the order's reference, and so does `[place]`, but for `symbol` where it sends `{symbol}`.
 
-A reply field read as `side`, `order_type`, `time_in_force` or `status` goes through the field's [value table](calls.md#value-tables), if it has one, whose words are of that kind.
+A row's `country`, `KR` or `US`, gives its instrument that country, with no venue where it is not `[market]`'s; any other fails the read.
+A row's `currency` prices its amounts; without it they are in `[market]`'s.
+A holding's purchase value is `purchase_value`, or where the reply states none and reads `average_price`, the average times the quantity.
+A quote's top of book is read where it reads `bid` or `ask`.
+An instrument's price rule under `price_rule = "krx"` is the KRX table for the type it reads, the stock table where it reads none.
+
+A reply field read as `side`, `order_type`, `time_in_force`, `status`, `session`, `venue`, `security_type` or `listing` goes through the field's [value table](calls.md#value-tables), if it has one, whose words are of that kind.
 A status is one of `open`, `partially filled`, `filled`, `canceled`, `rejected`, `expired`, `cancel pending`, `replace pending`, `replaced`, `cancel rejected` and `replace rejected`.
 A listed order's status is read only so: a listing refuses nothing, and a refusal is only an order call's.
 
@@ -104,9 +111,10 @@ A listed order carries:
 
 - its reference, symbol, side and quantity, without which the listing is incomplete;
 - its order type and its time in force, as their tables give them, otherwise unknown;
-- an unknown session, which the format does not read;
+- its session and venue, as their tables or the call's `constant` give them, otherwise unknown and unspecified;
 - its status, unknown for a code its table does not hold, or by the call's [status rules](calls.md); `expired` reads as canceled;
-- its amount, for an order placed by the amount to spend, from `amount`;
+- its amount, for an order placed by the amount to spend, from `amount`, and its trigger price;
+- its filled amount, commission and tax, in the row's currency, and the times it was canceled and filled;
 - its filled quantity, `filled` or `quantity` less `remaining`, otherwise zero; `quantity or filled` reads the filled quantity as the quantity where the field is absent;
 - the time it was placed, from `ordered_at` or from `date` and `time`: a time alone is dated today and marked as assumed, or by the date asked in a history of one date, and a date alone gives no time.
 
@@ -136,6 +144,7 @@ A status-only refusal is the exception when the reply cannot be read, and is the
 
 A refusal is an invalid argument, or `as = "authentication"` or `as = "rate limit"`; `opposing = true` says an order of the other side waits.
 A status-only refusal with `as` keeps its category when the reply cannot be read.
+An error that a readable 2xx reply states carries no HTTP status, as the built-ins report it.
 A refusal takes no `wait`: one `as = "rate limit"` holds as long as the `[response]` rate-limited reply it matches says.
 A rate-limit refusal may share a status with `ok`, since a success is read first.
 `unknown`, a key of place and cancel, lists replies whose outcome is unknown even where a refusal matches them, as `unknown = { code = ["-1007"] }`.

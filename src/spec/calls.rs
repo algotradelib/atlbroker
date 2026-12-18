@@ -141,6 +141,12 @@ pub struct Call {
     pub checks: Checks,
     /// Place: reads before sending.
     pub before: Vec<Before>,
+    /// `constant = { word = "text" }`: a word's value where the reply reads none.
+    pub constants: Vec<(String, String, Span)>,
+    /// Holdings: `totals = { KRW = { purchase_value = PATH, ... } }`, from the first page's root.
+    pub totals: Vec<(String, Vec<(String, String)>)>,
+    /// Listings: the average as filled amount over filled, to this many decimals, where none is read.
+    pub average: Option<i64>,
 }
 
 /// Place: `decimals`, `on_tick`, `total` and `refuse`.
@@ -247,7 +253,13 @@ impl Reader<'_> {
             known.extend(["decimals", "on_tick", "total", "refuse", "before"]);
         }
         if op == Some(Op::Holdings) {
-            known.push("sellable");
+            known.extend(["sellable", "totals"]);
+        }
+        if matches!(op, Some(Op::Instrument | Op::WorkingOrders | Op::OrderHistory)) {
+            known.push("constant");
+        }
+        if op.is_some_and(Op::is_listing) {
+            known.push("average");
         }
         if matches!(op, Some(Op::Quote | Op::Instrument | Op::BuyingPower)) {
             known.push("no_match");
@@ -320,6 +332,9 @@ impl Reader<'_> {
             currencies: vec![],
             checks: Checks::default(),
             before: vec![],
+            constants: vec![],
+            totals: vec![],
+            average: None,
         };
         for case in &cases {
             let mut merged: Vec<Entry> = rest
@@ -470,6 +485,43 @@ impl Reader<'_> {
                         }
                     }
                 }
+                "constant" => {
+                    for c in self.any_table(&e.value, &what).unwrap_or_default() {
+                        if let Some(text) = self.str_of(&c.value, &format!("{what}.{}", c.key)) {
+                            call.constants.push((c.key.clone(), text.to_string(), c.key_span));
+                        }
+                    }
+                }
+                "totals" => {
+                    for c in self.any_table(&e.value, &what).unwrap_or_default() {
+                        let at = format!("{what}.{}", c.key);
+                        let names = ["purchase_value", "market_value", "profit_loss"];
+                        let paths: Vec<(String, String)> = self
+                            .table(&c.value, &at, &names)
+                            .unwrap_or_default()
+                            .iter()
+                            .filter_map(|f| self.str_of(&f.value, &at).map(|p| (f.key.clone(), p.to_string())))
+                            .collect();
+                        if paths.len() != names.len() {
+                            self.error(
+                                Code::MissingKey,
+                                format!("{at} reads purchase_value, market_value and profit_loss"),
+                                c.key_span,
+                                "here",
+                            );
+                        }
+                        call.totals.push((c.key.clone(), paths));
+                    }
+                }
+                "average" => match e.value.kind {
+                    Kind::Int(n) if (0..=18).contains(&n) => call.average = Some(n),
+                    _ => self.error(
+                        Code::BadValue,
+                        format!("{what} is a number of decimals, 0 to 18"),
+                        e.value.span,
+                        "here",
+                    ),
+                },
                 "sellable" => match self.str_of(&e.value, &what) {
                     Some("whole holding") => call.whole_holding = true,
                     Some(other) => self.error(

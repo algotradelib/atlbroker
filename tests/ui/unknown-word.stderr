@@ -1,4 +1,4 @@
-error[unknown-word]: `prcie` is not a word quote reads: symbol, price, volume, date, time, currency
+error[unknown-word]: `prcie` is not a word quote reads: symbol, price, volume, date, time, currency, bid, ask, bid_quantity, ask_quantity
   --> tests/ui/unknown-word.toml:20:21
    |
 20 | response = { last = "prcie" }

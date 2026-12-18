@@ -338,6 +338,24 @@ fn words(spec: &Spec, call: &Call, seen: &mut Vec<(String, &'static str)>, err: 
     for m in &call.response {
         if let Some(kind) = reply_kind(m.word) {
             table_words(spec, &m.key, kind, seen, err);
+        } else if m.word == "segment" {
+            // A segment's table gives any text.
+            seen.push((m.key.clone(), "segment"));
+        }
+    }
+    let known = super::tables::words(call.op);
+    for (word, text, span) in &call.constants {
+        let kind = reply_kind(word);
+        if !known.contains(&word.as_str()) || kind.is_some_and(|k| !of_kind(text, k)) {
+            err(
+                Code::UnknownWord,
+                format!(
+                    "`{word} = \"{text}\"` is no word {} reads with a value of its kind",
+                    call.section
+                ),
+                *span,
+                "here",
+            );
         }
     }
 }

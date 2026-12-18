@@ -29,6 +29,8 @@ pub enum Form {
     /// A listed order's `quantity or filled`: the filled quantity where the field is absent.
     OrFilled,
     UnlessZero,
+    /// `return percent`: a percentage read as a ratio.
+    Percent,
     UnlessField(String),
     /// `when FIELD=VALUE`: absent unless the row's field is that text.
     WhenField(String),
@@ -59,6 +61,16 @@ pub const NUMBERS: &[Word] = &[
     "remaining",
     "rejected",
     "expires_in",
+    "trigger_price",
+    "commission",
+    "tax",
+    "filled_amount",
+    "purchase_value",
+    "return",
+    "bid",
+    "ask",
+    "bid_quantity",
+    "ask_quantity",
 ];
 
 pub type Word = &'static str;
@@ -95,13 +107,27 @@ impl Table {
     }
 }
 
-/// A word of a kind, or for order type and time in force a pair of both such as `limit ioc`.
+/// A word of a kind, or for order type and time in force a pair of both such as `limit ioc`, and for those and
+/// session a pair followed by a session, `limit day, after hours`; a pair without one is the regular session.
 pub fn of_kind(word: &str, kind: &str) -> bool {
     let pair = |w: &str| {
         w.rsplit_once(' ')
             .is_some_and(|(t, l)| kind_words("order_type").contains(&t) && kind_words("time_in_force").contains(&l))
     };
-    kind_words(kind).contains(&word) || matches!(kind, "order_type" | "time_in_force") && pair(word)
+    let shape = |w: &str| {
+        ["order_type", "time_in_force"]
+            .iter()
+            .any(|k| kind_words(k).contains(&w))
+            || pair(w)
+    };
+    let sessions = kind_words("session");
+    match (kind, word.split_once(", ")) {
+        ("order_type" | "time_in_force" | "session", Some((head, session))) => {
+            sessions.contains(&session) && (kind == "session" || of_kind(head, kind))
+        }
+        ("session", None) => sessions.contains(&word) || shape(word),
+        _ => kind_words(kind).contains(&word) || matches!(kind, "order_type" | "time_in_force") && pair(word),
+    }
 }
 
 /// The words a reply may be read as, by call; `[token]` is `None`.
@@ -125,10 +151,31 @@ pub fn words(op: Option<Op>) -> &'static [Word] {
         "ordered_at",
         "date",
         "time",
+        "session",
+        "venue",
+        "trigger_price",
+        "canceled_at",
+        "filled_at",
+        "commission",
+        "tax",
+        "filled_amount",
+        "country",
+        "currency",
     ];
     match op {
         None => &["token", "expires_in", "expires_at"],
-        Some(Op::Quote) => &["symbol", "price", "volume", "date", "time", "currency"],
+        Some(Op::Quote) => &[
+            "symbol",
+            "price",
+            "volume",
+            "date",
+            "time",
+            "currency",
+            "bid",
+            "ask",
+            "bid_quantity",
+            "ask_quantity",
+        ],
         Some(Op::Bars) => &[
             "symbol",
             "currency",
@@ -150,8 +197,22 @@ pub fn words(op: Option<Op>) -> &'static [Word] {
             "last_price",
             "market_value",
             "profit_loss",
+            "purchase_value",
+            "return",
+            "country",
+            "currency",
         ],
-        Some(Op::Instrument) => &["symbol", "name", "lot", "tick"],
+        Some(Op::Instrument) => &[
+            "symbol",
+            "name",
+            "lot",
+            "tick",
+            "english_name",
+            "isin",
+            "segment",
+            "security_type",
+            "listing",
+        ],
         Some(Op::BuyingPower) => &["cash", "currency"],
         Some(Op::Place) => &["order_id", "branch", "symbol"],
         Some(Op::Cancel) => &["order_id", "branch", "symbol", "time"],
@@ -180,7 +241,7 @@ pub fn required(op: Option<Op>) -> &'static [&'static [Word]] {
 }
 
 /// Words written with a format, such as `"date YYYYMMDD"`.
-const DATED: &[Word] = &["date", "time", "ordered_at", "expires_at"];
+const DATED: &[Word] = &["date", "time", "ordered_at", "expires_at", "canceled_at", "filled_at"];
 
 /// The words of a value table's kind.
 pub fn kind_words(kind: &str) -> &'static [&'static str] {
@@ -194,8 +255,32 @@ pub fn kind_words(kind: &str) -> &'static [&'static str] {
             "primary limit",
             "mid price",
             "stop limit",
+            "closing price",
         ],
         "time_in_force" => &["day", "ioc", "fok", "gtc"],
+        "session" => &[
+            "regular",
+            "opening auction",
+            "closing auction",
+            "pre market",
+            "after hours",
+            "after hours auction",
+            "after market",
+            "gtp",
+        ],
+        "security_type" => &[
+            "stock",
+            "foreign stock",
+            "depositary receipt",
+            "infrastructure fund",
+            "reit",
+            "etf",
+            "foreign etf",
+            "etn",
+            "stock warrant",
+            "crypto",
+        ],
+        "listing" => &["scheduled", "active", "delisted"],
         "interval" => super::hosts::INTERVALS,
         "adjusted" => &["adjusted", "unadjusted"],
         "venue" => super::hosts::VENUES,
@@ -217,10 +302,19 @@ pub fn kind_words(kind: &str) -> &'static [&'static str] {
 }
 
 /// A reply word whose field is read through a value table.
-pub fn reply_kind(word: Word) -> Option<&'static str> {
-    ["side", "order_type", "time_in_force", "status"]
-        .into_iter()
-        .find(|k| *k == word)
+pub fn reply_kind(word: &str) -> Option<&'static str> {
+    [
+        "side",
+        "order_type",
+        "time_in_force",
+        "status",
+        "session",
+        "venue",
+        "security_type",
+        "listing",
+    ]
+    .into_iter()
+    .find(|k| *k == word)
 }
 
 impl Reader<'_> {
@@ -359,6 +453,7 @@ impl Reader<'_> {
         let numeric = NUMBERS.contains(&word);
         let form = match format.filter(|_| !dated) {
             Some("unless 0") if numeric => Some(Form::UnlessZero),
+            Some("percent") if word == "return" => Some(Form::Percent),
             Some("or filled") if word == "quantity" && matches!(op, Some(Op::WorkingOrders | Op::OrderHistory)) => {
                 Some(Form::OrFilled)
             }
