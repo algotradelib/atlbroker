@@ -2564,7 +2564,7 @@ private:
       const bool two = reply.status() >= 200 && reply.status() <= 299;
       if (!two || (call.ok_ && !holds(*call.ok_, reply))) {
         auto failure = failed_token("it answered " + std::to_string(reply.status()));
-        failure.error_.http_status_ = reply.status();
+        failure.error_.http_status_ = two && reply.root() != nullptr ? 0 : reply.status();
         failure.error_.broker_code_ = code_of(reply).value_or("");
         throw failure;
       }
