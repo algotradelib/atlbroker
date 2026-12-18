@@ -76,6 +76,7 @@ method = "GET"
 path = "/v1/accounts"
 sellable = "whole holding"
 skip = { currency = "KRW" }
+keep = { compare = "quantity > 0" }
 response = { currency = "symbol KRW-{}", balance = ["sellable", "quantity"], locked = "quantity", avg_buy_price = "average_price when unit_currency=KRW" }
 
 [instrument]
@@ -138,6 +139,7 @@ doc = "종료 주문 목록 조회"
 method = "GET"
 path = "/v1/orders/closed"
 paging = "full"
+require = { state = ["done", "cancel"] }
 request = { start_time = "{from start epoch ms}", end_time = "{to end - 1ms epoch ms}", limit = "100", order_by = "desc" }
 response = { uuid = "order_id", market = "symbol", side = "side", ord_type = "order_type", time_in_force = "time_in_force", state = "status", volume = "quantity or filled", price = ["price unless ord_type=price", "amount when ord_type=price"], executed_volume = "filled", created_at = "ordered_at RFC 3339" }
 unique = "order_id"

@@ -73,7 +73,9 @@ doc = "All Open Positions"
 method = "GET"
 path = "/v2/positions"
 sellable = "whole holding"
+require = { asset_class = { is = "text" } }
 keep = { asset_class = "us_equity" }
+fail = { side = "short" }
 unique = "symbol"
 response = { symbol = "symbol", qty = "quantity", qty_available = "sellable", avg_entry_price = "average_price", current_price = "last_price", market_value = "market_value", unrealized_pl = "profit_loss" }
 
@@ -114,6 +116,7 @@ doc = "Get All Orders"
 method = "GET"
 path = "/v2/orders"
 paging = "open"
+require = [{ asset_class = { is = "text" } }, { order_class = "mleg" }]
 keep = { asset_class = "us_equity" }
 unique = "order_id"
 request = { status = "open", limit = "500", direction = "asc" }
@@ -124,6 +127,7 @@ doc = "Get All Orders"
 method = "GET"
 path = "/v2/orders"
 paging = "until"
+require = [{ asset_class = { is = "text" } }, { order_class = "mleg" }]
 keep = { asset_class = "us_equity" }
 unique = "order_id"
 request = { status = "all", direction = "desc", limit = "500", after = "{from start - 1s RFC 3339}", until = "{to end RFC 3339}" }

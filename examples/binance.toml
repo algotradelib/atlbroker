@@ -125,6 +125,7 @@ method = "GET"
 path = "/api/v3/openOrders"
 headers = { X-MBX-APIKEY = "{login.api_key}" }
 request = { timestamp = "{now epoch ms}" }
+unique = "reference"
 response = { symbol = "symbol", orderId = "order_id", side = "side", type = "order_type", timeInForce = "time_in_force", status = "status", origQty = "quantity", price = "price unless 0", executedQty = "filled", time = "ordered_at epoch ms" }
 
 [order_history]
