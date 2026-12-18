@@ -300,6 +300,15 @@ impl Reader<'_> {
                     Some(n) if CPP_KEYWORDS.contains(&n) => Some(format!(
                         "`name` names the broker's C++ namespace, and `{n}` is a C++ keyword"
                     )),
+                    Some(n)
+                        if n == "posix"
+                            || n.strip_prefix("std")
+                                .is_some_and(|d| d.chars().all(|c| c.is_ascii_digit())) =>
+                    {
+                        Some(format!(
+                            "`name` names the broker's C++ namespace, and C++ reserves `{n}`"
+                        ))
+                    }
                     Some(_) => None,
                 };
                 if let Some(message) = problem {
@@ -645,7 +654,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_name_is_a_cpp_namespace() {
-        for bad in ["", "Sample", "class", "and", "a__b"] {
+        for bad in ["", "Sample", "class", "and", "a__b", "std", "std2", "posix"] {
             let text = sample_with("name = \"sample\"", &format!("name = \"{bad}\""));
             assert_eq!(codes(&text), [Code::BadValue], "{bad}");
         }

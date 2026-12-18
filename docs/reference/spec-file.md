@@ -10,7 +10,7 @@ Every table refuses a key it does not know, and names the nearest known one.
 ## `name` and `doc`
 
 `name` is required: a lowercase letter, then lowercase letters, digits and `_`.
-It names the broker, its C++ namespace and its account in a run, so it is not a C++ keyword such as `class` or `and`, and has no `__`, which C++ reserves.
+It names the broker, its C++ namespace and its account in a run, so it is not a C++ keyword such as `class` or `and`, and is none of the names C++ reserves: no `__`, not `std`, `std` and digits, or `posix`.
 `doc` is free text.
 
 ## `[market]`

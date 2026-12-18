@@ -228,16 +228,13 @@ fn words(spec: &Spec, call: &Call, seen: &mut Vec<(String, &'static str)>, err: 
         }
     }
     if matches!(call.op, Some(Op::Place | Op::WorkingOrders | Op::OrderHistory)) {
-        // A placement has the symbol it sends.
+        // A placement has the symbol it sends in every order it places.
         let sends_symbol = call.op == Some(Op::Place)
-            && call
-                .request
+            && variants(spec, call)
                 .iter()
-                .chain(&call.headers)
-                .flat_map(|f| f.value.values())
-                .any(|t| t.placeholders().any(|p| p.name == Name::Symbol));
+                .all(|v| carries(spec, call, &Name::Symbol, v));
         for part in &spec.reference.parts {
-            if !read(part) && !(*part == "symbol" && sends_symbol) {
+            if !(read(part) || *part == "symbol" && sends_symbol) {
                 err(
                     Code::MissingWord,
                     format!("{} reads no `{part}`, a part of the order's reference", call.section),
@@ -762,6 +759,19 @@ mod tests {
         assert_eq!(codes(&text), [Code::MissingWord]);
         let text = SAMPLE.replacen("org_no = \"branch\", code", "code", 1);
         assert_eq!(codes(&text), [Code::MissingWord]);
+        let borrowed = sample_with(
+            "reference = \"{branch}:{order_id}\"",
+            "reference = \"{symbol}:{order_id}\"",
+        )
+        .replace("org_no = \"{branch}\", ", "");
+        for code in [
+            "code = { buy = \"{symbol}\", sell = \"FIXED\" }",
+            "code = \"{symbol}{price?}\"",
+        ] {
+            let text = borrowed.replace("code = \"{symbol}\", side", &format!("{code}, side"));
+            assert_ne!(text, borrowed);
+            assert!(codes(&text).contains(&Code::MissingWord), "{code}");
+        }
     }
 
     #[test]
