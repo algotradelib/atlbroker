@@ -19,13 +19,15 @@ rate_limited = { status = 429 }
 | `code` | the field that holds an error's code; a pattern after a space cuts the code from its text, `"return_msg [2000]({}:*)"` reading `E1` in `[2000](E1:text)`, the text starting with what is before `{}` and ending with what is after `*` |
 | `message` | the field that holds an error's text |
 | `unauthorized` | the replies that say the token or the login is refused, conditions or a list of them |
-| `rate_limited` | the replies that say to wait, conditions or a list of them |
+| `rate_limited` | the replies that say to wait, conditions or a list of them; `wait = 60` holds that many seconds where no header states a wait |
+| `retry_after`, `retry_at` | the header that states the wait in seconds, `"headers.Retry-After"`, or the epoch second it ends, `"headers.X-RateLimit-Reset"` |
 
 A field is named by its path from the reply's root, dotted: `error.code`.
 A success is a 2xx reply whatever `ok` says; `ok` says which 2xx replies.
 An order call's success also needs a reply that reads as JSON: any other 2xx leaves the outcome unknown.
 `unauthorized` is read on reads only: after an order is sent, a refused token is no refusal of the order, though the token is asked for again on the next call.
 A reply both lists is `rate_limited`.
+A wait holds every later call of the client until it ends; it follows a read the spec calls rate-limited, and an order refusal written `as = "rate limit"`, and nothing else.
 
 ## Paths
 

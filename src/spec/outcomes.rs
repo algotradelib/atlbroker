@@ -28,6 +28,8 @@ pub struct Cond {
 pub struct Pred {
     pub conds: Vec<Cond>,
     pub span: Span,
+    /// `rate_limited`'s `wait`: the seconds to hold when no header states them.
+    pub wait: Option<i64>,
 }
 
 /// An acknowledgement field and its empty forms: absent and `""` always, and with `zero` an all-zero number or text.
@@ -61,6 +63,8 @@ pub struct Envelope {
     pub message: Option<(String, Span)>,
     pub unauthorized: Vec<Pred>,
     pub rate_limited: Vec<Pred>,
+    /// The header that states a wait in seconds, or the epoch second it ends: `(path, at)`.
+    pub retry: Option<(String, bool)>,
 }
 
 impl Reader<'_> {
@@ -70,7 +74,15 @@ impl Reader<'_> {
             self.error(Code::MissingKey, "a spec needs [response]", anchor, "in this spec");
             return out;
         };
-        const KEYS: &[&str] = &["ok", "code", "message", "unauthorized", "rate_limited"];
+        const KEYS: &[&str] = &[
+            "ok",
+            "code",
+            "message",
+            "unauthorized",
+            "rate_limited",
+            "retry_after",
+            "retry_at",
+        ];
         let Some(entries) = self.table(&entry.value, "response", KEYS) else {
             return out;
         };
@@ -85,6 +97,11 @@ impl Reader<'_> {
                 "message" => out.message = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
                 "unauthorized" => out.unauthorized = self.preds(&e.value, &what),
                 "rate_limited" => out.rate_limited = self.preds(&e.value, &what),
+                "retry_after" | "retry_at" => {
+                    out.retry = self
+                        .str_of(&e.value, &what)
+                        .map(|p| (p.to_string(), e.key == "retry_at"))
+                }
                 _ => {}
             }
         }
@@ -110,12 +127,22 @@ impl Reader<'_> {
             return None;
         };
         let mut conds = vec![];
+        let mut wait = None;
         for e in entries {
-            if let Some(c) = self.cond(e, what) {
+            if e.key == "wait" && what.contains("rate_limited") {
+                match e.value.kind {
+                    Kind::Int(n) if n > 0 => wait = Some(n),
+                    _ => self.error(Code::BadValue, "a wait is a number of seconds", e.value.span, "here"),
+                }
+            } else if let Some(c) = self.cond(e, what) {
                 conds.push(c);
             }
         }
-        Some(Pred { conds, span: node.span })
+        Some(Pred {
+            conds,
+            span: node.span,
+            wait,
+        })
     }
 
     fn cond(&mut self, e: &Entry, what: &str) -> Option<Cond> {
@@ -307,6 +334,7 @@ impl Reader<'_> {
                 pred: Pred {
                     conds,
                     span: e.value.span,
+                    wait: None,
                 },
                 acknowledgement,
                 category,

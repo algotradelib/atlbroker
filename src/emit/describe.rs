@@ -66,8 +66,13 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
     for p in &e.unauthorized {
         o.line(&format!("s.unauthorized_.push_back({});", pred(spec, p)));
     }
+    if let Some((path, at)) = &e.retry {
+        o.line(&format!("s.retry_ = {};", lit(path)));
+        o.line(&format!("s.retry_at_ = {at};"));
+    }
     for p in &e.rate_limited {
         o.line(&format!("s.rate_limited_.push_back({});", pred(spec, p)));
+        o.line(&format!("s.waits_.push_back({});", p.wait.unwrap_or(0)));
     }
     let parts: Vec<String> = spec.reference.parts.iter().map(|p| lit(p)).collect();
     o.line(&format!("s.parts_ = {{{}}};", parts.join(", ")));

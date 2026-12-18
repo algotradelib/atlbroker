@@ -364,6 +364,11 @@ struct Spec {
   std::string message_;
   std::vector<Pred> unauthorized_;
   std::vector<Pred> rate_limited_;
+  /** @brief Each `rate_limited_` reply's wait in seconds where no header states one; 0 for none. */
+  std::vector<long long> waits_;
+  /** @brief The header with the wait in seconds, or with `retry_at_` the epoch second it ends. */
+  std::string retry_;
+  bool retry_at_{false};
   std::vector<std::string> parts_;
   std::vector<std::string> separators_;
   std::vector<Table> tables_;
@@ -1956,12 +1961,36 @@ private:
     }
     if (matches_any(spec_->rate_limited_, reply)) {
       error.category_ = atl::ErrorCategory::RATE_LIMIT;
+      error.retry_after_ = wait(reply);
     } else if (unauthorized) {
       error.category_ = atl::ErrorCategory::AUTHENTICATION;
     } else if (reply.status() < 200 || reply.status() > 299) {
       error.category_ = atl::ErrorCategory::HTTP;
     }
     return error;
+  }
+
+  /** The wait a throttled reply states in its header, or the one its `rate_limited` reply has. */
+  std::optional<std::chrono::seconds> wait(const Reply& reply) const {
+    if (!spec_->retry_.empty()) {
+      if (const auto stated = reply.text(spec_->retry_, true)) {
+        try {
+          auto seconds = std::stoll(*stated);
+          if (spec_->retry_at_) {
+            const auto now = std::chrono::duration_cast<std::chrono::seconds>(now_().time_since_epoch()).count();
+            seconds = std::max<long long>(1, seconds - now);
+          }
+          return std::chrono::seconds(seconds);
+        } catch (const std::exception&) {
+        }
+      }
+    }
+    for (std::size_t index = 0; index < spec_->rate_limited_.size(); ++index) {
+      if (spec_->waits_[index] > 0 && holds(spec_->rate_limited_[index], reply)) {
+        return std::chrono::seconds(spec_->waits_[index]);
+      }
+    }
+    return std::nullopt;
   }
 
   atl::network::HttpResponse dispatch(const Request& request, bool order) {
@@ -2080,6 +2109,9 @@ private:
         // A reply that cannot be read refuses by its status alone.
         error.category_ = reply.root() == nullptr ? atl::ErrorCategory::HTTP : refusal.category_;
         error.opposing_order_pending_ = refusal.opposing_;
+        if (error.category_ == atl::ErrorCategory::RATE_LIMIT) {
+          error.retry_after_ = wait(reply);
+        }
         error.message_ = call.name_ + " refused (" + refusal.name_ + ")";
         if (!spec_->message_.empty()) {
           if (auto said = reply.text(spec_->message_)) {

@@ -23,7 +23,8 @@ ok = { status = "2xx" }
 code = "code"
 message = "msg"
 unauthorized = { status = 403 }
-rate_limited = { status = 403, code = ["SLOW"] }
+rate_limited = [{ status = 403, code = ["SLOW"], wait = 2 }, { status = 429 }]
+retry_after = "headers.Retry-After"
 
 [orders]
 reference = "{order_id}"

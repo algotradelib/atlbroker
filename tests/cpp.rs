@@ -202,6 +202,11 @@ fn generated_headers() {
         "request = { id = \"{order_id}\" }\nok = { status = 204, body = \"empty\" }\n",
         "request = { id = \"{order_id}\", left = \"{quantity}\" }\necho = { id = \"id\" }\n",
     );
+    strict = edit(
+        &strict,
+        "retry_after = \"headers.Retry-After\"",
+        "retry_at = \"headers.X-RateLimit-Reset\"",
+    );
     generate(&out, "strict", &strict, &[]);
     let bare = section(
         &edit(&sample, "name = \"sample\"", "name = \"bare\""),

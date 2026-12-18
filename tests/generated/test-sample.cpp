@@ -1271,3 +1271,28 @@ TEST_CASE("a reply repeats the order sent and a cancel sends the placed quantity
   CHECK(client->cancel("A1"));
   CHECK(script->sent_.back().target_.find("left=10") != std::string::npos);
 }
+
+TEST_CASE("a throttled reply states its wait in a header or by its rule", "[forms]") {
+  const auto wait = [](int status, std::string body, std::vector<Header> headers) {
+    auto script = std::make_shared<Script>();
+    auto client = forms_client(script);
+    script->add(status, std::move(body), std::move(headers));
+    const auto result = client->quote(us("AAPL"));
+    REQUIRE(!result);
+    CHECK(result.error().category_ == atl::ErrorCategory::RATE_LIMIT);
+    return result.error().retry_after_;
+  };
+  CHECK(wait(429, "{}", {{"Retry-After", "7"}}) == std::chrono::seconds(7));
+  CHECK(wait(403, R"({"code":"SLOW"})", {}) == std::chrono::seconds(2));
+  CHECK(!wait(429, "{}", {}));
+
+  auto script = std::make_shared<Script>();
+  strict::Config settings;
+  settings.login_.key_ = "K";
+  auto client = connect<Strict>(script, settings);
+  const auto now = std::chrono::duration_cast<std::chrono::seconds>(script->now_.time_since_epoch()).count();
+  script->add(429, "{}", {{"X-RateLimit-Reset", std::to_string(now + 30)}});
+  const auto result = client->quote(us("AAPL"));
+  REQUIRE(!result);
+  CHECK(result.error().retry_after_ == std::chrono::seconds(30));
+}
