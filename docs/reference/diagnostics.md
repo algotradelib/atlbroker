@@ -77,7 +77,8 @@ Place or cancel is `GET`, which a client may send twice.
 
 ### `missing-binding`
 
-Place does not send `{quantity}`, or `{price}` while it places limit orders, or cancel does not send every part of the order's reference, in some environment or side.
+Place does not send `{quantity}`, or `{price}` in a limit order, or cancel does not send every part of the order's reference, in some order it can send.
+Also a call with no path, or no value for a field of its path, in some environment or side.
 
 ### `no-side`
 

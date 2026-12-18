@@ -60,6 +60,7 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
                 }
             }
         }
+        paths(spec, call, &mut err);
         words(spec, call, &mut seen, &mut err);
         tables(spec, call, &mut seen, &mut err);
         if call.op.is_some_and(Op::is_order) {
@@ -133,32 +134,25 @@ fn placeholders(spec: &Spec, op: Option<Op>, call: &str, t: &Template, err: &mut
             );
             continue;
         }
-        let may_be_absent = match &ph.name {
-            Name::Price | Name::Before => true,
-            Name::Login(f) => match spec.login.iter().find(|l| &l.name == f) {
-                Some(l) => l.optional && l.default.is_none(),
-                None => {
-                    err(
-                        Code::UnknownName,
-                        format!("[login] has no field `{f}`"),
-                        ph.span,
-                        "no such field",
-                    );
-                    continue;
-                }
-            },
-            Name::Option(o) => match spec.options.iter().find(|d| &d.name == o) {
-                Some(d) => !d.required && d.default.is_none(),
-                None => {
-                    err(
-                        Code::UnknownName,
-                        format!("[options] has no `{o}`"),
-                        ph.span,
-                        "no such option",
-                    );
-                    continue;
-                }
-            },
+        match &ph.name {
+            Name::Login(f) if !spec.login.iter().any(|l| &l.name == f) => {
+                err(
+                    Code::UnknownName,
+                    format!("[login] has no field `{f}`"),
+                    ph.span,
+                    "no such field",
+                );
+                continue;
+            }
+            Name::Option(o) if !spec.options.iter().any(|d| &d.name == o) => {
+                err(
+                    Code::UnknownName,
+                    format!("[options] has no `{o}`"),
+                    ph.span,
+                    "no such option",
+                );
+                continue;
+            }
             Name::Token if spec.token.is_none() => {
                 err(
                     Code::UnknownName,
@@ -168,9 +162,9 @@ fn placeholders(spec: &Spec, op: Option<Op>, call: &str, t: &Template, err: &mut
                 );
                 continue;
             }
-            _ => false,
-        };
-        if may_be_absent && ph.absent == Absent::Required {
+            _ => {}
+        }
+        if (ph.name == Name::Price || optional(spec, &ph.name)) && ph.absent == Absent::Required {
             err(
                 Code::AbsentValue,
                 format!(
@@ -181,6 +175,22 @@ fn placeholders(spec: &Spec, op: Option<Op>, call: &str, t: &Template, err: &mut
                 "may be absent",
             );
         }
+    }
+}
+
+/// Whether a value may be absent where a call has it, a market order's price aside.
+fn optional(spec: &Spec, name: &Name) -> bool {
+    match name {
+        Name::Before => true,
+        Name::Login(f) => spec
+            .login
+            .iter()
+            .any(|l| &l.name == f && l.optional && l.default.is_none()),
+        Name::Option(o) => spec
+            .options
+            .iter()
+            .any(|d| &d.name == o && !d.required && d.default.is_none()),
+        _ => false,
     }
 }
 
@@ -232,30 +242,180 @@ fn words(spec: &Spec, call: &Call, seen: &mut Vec<String>, err: &mut Err) {
     }
 }
 
-/// Each environment and side an order call can send.
-fn variants(spec: &Spec) -> Vec<(&'static str, &'static str)> {
-    spec.environments
-        .iter()
-        .flat_map(|e| SIDES.iter().map(move |s| (*e, *s)))
-        .collect()
+/// The order types the profile places.
+const PLACED: [&str; 2] = ["limit", "market"];
+
+/// A request a call can send: its environment and, for place and cancel, a side and an order type.
+/// Only a limit order has a price, and optional values are absent unless `optionals`: an absent value only leaves
+/// fields out, so a variant without them is the one to check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Variant {
+    env: &'static str,
+    side: Option<&'static str>,
+    order_type: Option<&'static str>,
+    optionals: bool,
 }
 
-fn variant_name(spec: &Spec, env: &str, side: &str) -> String {
-    if spec.environments.len() > 1 {
-        format!("{side} orders on {env}")
-    } else {
-        format!("{side} orders")
+impl Variant {
+    fn lacks(&self, spec: &Spec, name: &Name) -> bool {
+        match name {
+            Name::Price => self.order_type != Some("limit"),
+            _ => !self.optionals && optional(spec, name),
+        }
+    }
+}
+
+fn variants(spec: &Spec, call: &Call) -> Vec<Variant> {
+    let mut out = vec![];
+    for &env in &spec.environments {
+        let one = |side, order_type| Variant {
+            env,
+            side,
+            order_type,
+            optionals: false,
+        };
+        if !call.op.is_some_and(Op::is_order) {
+            out.push(one(None, None));
+            continue;
+        }
+        for &side in SIDES {
+            for order_type in order_types(spec, call, env, side) {
+                out.push(one(Some(side), Some(order_type)));
+            }
+        }
+    }
+    out
+}
+
+/// The order types a call sends for an environment and a side: those the table of each field sending `{order_type}`
+/// there has, all of them where none does.
+fn order_types(spec: &Spec, call: &Call, env: &str, side: &str) -> Vec<&'static str> {
+    let mut out = PLACED.to_vec();
+    for (f, t) in call.sent(env, Some(side)) {
+        if t.placeholders().any(|p| p.name == Name::OrderType)
+            && let Some(table) = spec.values.iter().find(|v| v.field == f.name)
+        {
+            out.retain(|w| table.entries.iter().any(|(_, word, _)| word == w));
+        }
+    }
+    out
+}
+
+/// A template is sent unless a `?` placeholder in it lacks its value.
+fn survives(spec: &Spec, t: &Template, v: &Variant) -> bool {
+    t.placeholders()
+        .all(|p| p.absent != Absent::Omit || !v.lacks(spec, &p.name))
+}
+
+fn carries(spec: &Spec, call: &Call, name: &Name, v: &Variant) -> bool {
+    call.sent(v.env, v.side)
+        .iter()
+        .any(|(_, t)| survives(spec, t, v) && t.placeholders().any(|p| p.name == *name))
+}
+
+/// `some` of `all` by what sets them apart, such as " for sell orders on demo"; empty when they are all.
+fn describe(call: &Call, all: &[Variant], some: &[Variant]) -> String {
+    if some.len() == all.len() {
+        return String::new();
+    }
+    // A part is left out when changing it alone keeps every variant of `some` in `some`.
+    let open = |same: &dyn Fn(&Variant, &Variant) -> bool| {
+        some.iter().any(|v| all.iter().any(|w| same(v, w) && !some.contains(w)))
+    };
+    let mut env = open(&|v, w| v.side == w.side && v.order_type == w.order_type);
+    let mut side = open(&|v, w| v.env == w.env && v.order_type == w.order_type);
+    let mut order_type = open(&|v, w| v.env == w.env && v.side == w.side);
+    if !(env || side || order_type) {
+        (env, side, order_type) = (true, true, true);
+    }
+    let order = call.op.is_some_and(Op::is_order);
+    let mut items: Vec<String> = vec![];
+    for v in some {
+        let item = if order {
+            let mut words: Vec<&str> = vec![];
+            if order_type {
+                words.extend(v.order_type);
+            }
+            if side {
+                words.extend(v.side);
+            }
+            words.push("orders");
+            if env {
+                words.extend(["on", v.env]);
+            }
+            words.join(" ")
+        } else {
+            v.env.to_string()
+        };
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
+    format!("{}{}", if order { " for " } else { " on " }, items.join(", "))
+}
+
+/// A call has a path in each variant, and a value for each field of the path, never left out.
+fn paths(spec: &Spec, call: &Call, err: &mut Err) {
+    let all = variants(spec, call);
+    let missing: Vec<Variant> = all
+        .iter()
+        .filter(|v| call.path.pick(v.env, v.side).is_none())
+        .copied()
+        .collect();
+    if !missing.is_empty() {
+        err(
+            Code::MissingBinding,
+            format!("{} has no path{}", call.section, describe(call, &all, &missing)),
+            call.span,
+            "this call",
+        );
+    }
+    let mut seen: Vec<&str> = vec![];
+    for case in &call.path.cases {
+        for piece in &case.value {
+            let PathPiece::Field(name, span) = piece else {
+                continue;
+            };
+            let Some(f) = call.request.iter().find(|f| &f.name == name) else {
+                continue;
+            };
+            if seen.contains(&name.as_str()) {
+                continue;
+            }
+            seen.push(name);
+            let has = |v: &&Variant| {
+                call.path
+                    .pick(v.env, v.side)
+                    .is_some_and(|p| p.iter().any(|x| matches!(x, PathPiece::Field(n, _) if n == name)))
+            };
+            let used: Vec<Variant> = all.iter().filter(has).copied().collect();
+            let missing: Vec<Variant> = used
+                .iter()
+                .filter(|v| !f.value.pick(v.env, v.side).is_some_and(|t| survives(spec, t, v)))
+                .copied()
+                .collect();
+            if !missing.is_empty() {
+                err(
+                    Code::MissingBinding,
+                    format!(
+                        "the path's `{{{name}}}` may have no value{}: a path leaves no field out",
+                        describe(call, &used, &missing)
+                    ),
+                    *span,
+                    "no value",
+                );
+            }
+        }
     }
 }
 
 /// Place sends the quantity and, for a limit order, the price; cancel sends every part of the reference.
 fn bindings(spec: &Spec, call: &Call, err: &mut Err) {
+    let all = variants(spec, call);
     let mut needed: Vec<(Name, &str, &str)> = vec![];
     if call.op == Some(Op::Place) {
         needed.push((Name::Quantity, "quantity", "the order would not carry its quantity"));
-        if limit_orders(spec, call) {
-            needed.push((Name::Price, "price", "a limit order would not carry its price"));
-        }
+        needed.push((Name::Price, "price", "a limit order would not carry its price"));
     } else {
         for part in &spec.reference.parts {
             let name = match *part {
@@ -266,26 +426,55 @@ fn bindings(spec: &Spec, call: &Call, err: &mut Err) {
             needed.push((name, part, "the cancel would not name the order"));
         }
     }
-    let all = variants(spec);
+    // A price is needed in limit orders, named by environment and side.
+    let limit: Vec<Variant> = all.iter().filter(|v| v.order_type == Some("limit")).copied().collect();
+    let mut sides: Vec<Variant> = vec![];
+    for v in &all {
+        let as_limit = Variant {
+            order_type: Some("limit"),
+            ..*v
+        };
+        if !sides.contains(&as_limit) {
+            sides.push(as_limit);
+        }
+    }
     for (name, text, why) in needed {
-        let missing: Vec<String> = all
+        let (required, among) = if name == Name::Price {
+            (&limit, &sides)
+        } else {
+            (&all, &all)
+        };
+        let missing: Vec<Variant> = required
             .iter()
-            .filter(|(env, side)| {
-                !call
-                    .sent(env, Some(side))
-                    .iter()
-                    .any(|(_, t)| t.placeholders().any(|p| p.name == name))
-            })
-            .map(|(env, side)| variant_name(spec, env, side))
+            .filter(|v| !carries(spec, call, &name, v))
+            .copied()
             .collect();
         if missing.is_empty() {
             continue;
         }
-        let when = if missing.len() == all.len() {
-            String::new()
-        } else {
-            format!(" for {}", missing.join(", "))
-        };
+        let mut when = describe(call, among, &missing);
+        let present = |v: &Variant| Variant { optionals: true, ..*v };
+        if missing.iter().all(|v| carries(spec, call, &name, &present(v))) {
+            let mut left_out: Vec<String> = vec![];
+            for v in &missing {
+                for (_, t) in call.sent(v.env, v.side) {
+                    if !t.placeholders().any(|p| p.name == name) {
+                        continue;
+                    }
+                    for p in t.placeholders() {
+                        let text = format!("`{{{}}}`", p.text);
+                        if p.absent == Absent::Omit
+                            && p.name != Name::Price
+                            && v.lacks(spec, &p.name)
+                            && !left_out.contains(&text)
+                        {
+                            left_out.push(text);
+                        }
+                    }
+                }
+            }
+            when.push_str(&format!(" when {} has no value", left_out.join(" or ")));
+        }
         err(
             Code::MissingBinding,
             format!("{} sends no `{{{text}}}`{when}: {why}", call.section),
@@ -293,27 +482,6 @@ fn bindings(spec: &Spec, call: &Call, err: &mut Err) {
             "this call",
         );
     }
-}
-
-/// Whether a placement can send a limit order: its order type's table has the word, or it has no table.
-fn limit_orders(spec: &Spec, call: &Call) -> bool {
-    let mut carriers = call
-        .request
-        .iter()
-        .chain(&call.headers)
-        .filter(|f| {
-            f.value
-                .values()
-                .any(|t| t.placeholders().any(|p| p.name == Name::OrderType))
-        })
-        .peekable();
-    if carriers.peek().is_none() {
-        return true;
-    }
-    carriers.any(|f| match spec.values.iter().find(|t| t.field == f.name) {
-        Some(table) => table.entries.iter().any(|(_, w, _)| w == "limit"),
-        None => true,
-    })
 }
 
 /// The tables a call sends through hold words of their kind; side, order type and time in force go through one table
@@ -436,7 +604,7 @@ fn outcomes(spec: &Spec, call: &Call, err: &mut Err) {
 #[cfg(test)]
 mod tests {
     use crate::diag::Code;
-    use crate::spec::tests::{codes, read_text, sample_with, without_section};
+    use crate::spec::tests::{codes, in_api, read_text, sample_with, without_section};
 
     #[test]
     fn every_operation_is_there() {
@@ -461,7 +629,7 @@ mod tests {
         let d = read_text(&one_side).unwrap_err();
         assert_eq!(
             d[0].message,
-            "[place] sends no `{quantity}` for sell orders on real, sell orders on demo: the order would not carry its quantity"
+            "[place] sends no `{quantity}` for sell orders: the order would not carry its quantity"
         );
     }
 
@@ -469,6 +637,63 @@ mod tests {
     fn cancel_names_the_order() {
         let text = sample_with("org_no = \"{branch}\"", "org_no = \"001\"");
         assert_eq!(codes(&text), [Code::MissingBinding]);
+    }
+
+    #[test]
+    fn a_binding_counts_only_where_its_field_is_sent() {
+        let text = sample_with("qty = \"{quantity}\"", "qty = \"{quantity}{price?}\"");
+        let d = read_text(&text).unwrap_err();
+        assert_eq!(
+            d[0].message,
+            "[place] sends no `{quantity}` for market orders: the order would not carry its quantity"
+        );
+        let text = sample_with("org_no = \"{branch}\"", "org_no = \"{branch}{price?}\"");
+        assert_eq!(codes(&text), [Code::MissingBinding]);
+        let text = sample_with(
+            "account = { type = \"string\", required = true }",
+            "account = { type = \"string\", required = true }\nsuffix = { type = \"string\" }",
+        );
+        let text = in_api(&text.replace("price = \"{price?}\"", "price = \"{price?}{option.suffix?}\""));
+        let d = read_text(&text).unwrap_err();
+        assert_eq!(
+            d[0].message,
+            "[api.place] sends no `{price}` when `{option.suffix}` has no value: a limit order would not carry its price"
+        );
+    }
+
+    #[test]
+    fn a_market_only_table_on_one_side_leaves_the_other_limit() {
+        let text = sample_with("LMT = \"limit\", ", "");
+        let text = text.replace(
+            "ord_type = \"{order_type}\"",
+            "ord_type = { buy = \"{order_type}\", sell = \"LMT\" }",
+        );
+        let text = text.replace(", price = \"{price?}\"", "");
+        let d = read_text(&text).unwrap_err();
+        assert_eq!(
+            d[0].message,
+            "[place] sends no `{price}` for sell orders: a limit order would not carry its price"
+        );
+    }
+
+    #[test]
+    fn a_path_is_there_for_every_order() {
+        let text = sample_with(
+            "path = \"/v1/orders/{ord_no}\"",
+            "path = { real = { buy = \"/v1/orders/{ord_no}\" } }",
+        );
+        let d = read_text(&text).unwrap_err();
+        assert_eq!(d[0].code, Code::MissingBinding);
+        assert_eq!(
+            d[0].message,
+            "[cancel] has no path for sell orders on real, buy orders on demo, sell orders on demo"
+        );
+        let text = sample_with("ord_no = \"{order_id}\"", "ord_no = { real = \"{order_id}\" }");
+        let d = read_text(&text).unwrap_err();
+        assert_eq!(
+            d[0].message,
+            "the path's `{ord_no}` may have no value for orders on demo: a path leaves no field out"
+        );
     }
 
     #[test]

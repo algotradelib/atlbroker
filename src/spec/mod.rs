@@ -512,15 +512,21 @@ pub(crate) mod tests {
         assert_eq!(spec.environments, ["real", "demo"]);
     }
 
-    #[test]
-    fn the_api_table_reads_as_the_file() {
-        let mut text = String::from("display = \"Sample\"\n[api]\n");
-        for line in SAMPLE.lines() {
+    /// `text` as the `[api]` table of a `broker.toml`.
+    pub fn in_api(text: &str) -> String {
+        let mut out = String::from("display = \"Sample\"\n[api]\n");
+        for line in text.lines() {
             match line.strip_prefix('[') {
-                Some(rest) => text.push_str(&format!("[api.{rest}\n")),
-                None => text.push_str(&format!("{line}\n")),
+                Some(rest) => out.push_str(&format!("[api.{rest}\n")),
+                None => out.push_str(&format!("{line}\n")),
             }
         }
+        out
+    }
+
+    #[test]
+    fn the_api_table_reads_as_the_file() {
+        let text = in_api(SAMPLE);
         let api = read_text(&text).unwrap();
         assert_eq!(api.calls.len(), 9);
         let d = read_text(&text.replace("[api.place]", "[api.plaec]")).unwrap_err();

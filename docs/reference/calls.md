@@ -48,6 +48,7 @@ headers = { tr_id = { real = { buy = "TB01", sell = "TS01" }, demo = { buy = "VB
 ```
 
 A field that has no value for an environment or a side is not sent there.
+A path has a value for every environment and side, and so does each field it sends: a path leaves no field out.
 Other calls have no side, so a value by side is refused there.
 
 ## Templates
@@ -85,8 +86,9 @@ A call has these values:
 A placeholder a call does not have is refused, and so is one that may be absent and says nothing for it.
 A cancel sends no quantity: it cancels the whole remainder, and states it as the broker's document does.
 
-Place sends `{quantity}` in every environment and side, and `{price}` too unless its order types are market only.
-Cancel sends every part of the order's reference ([Replies](replies.md#order-references)).
+Place sends `{quantity}` in every order it can send, and `{price}` in every limit order: in each environment and side, for each order type its tables have there, with every optional value absent.
+Cancel sends every part of the order's reference ([Replies](replies.md#order-references)) in the same way.
+A value counts only in a field that is sent in that order: `qty = "{quantity}{price?}"` leaves the quantity out of a market order.
 
 ## Formats
 
