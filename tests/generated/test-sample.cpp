@@ -981,3 +981,38 @@ TEST_CASE("bars newest first fail when a row is not older", "[forms]") {
   );
   CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2)));
 }
+
+TEST_CASE("an order flag is sent as a JSON boolean only when set", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(200, R"({"id":"1"})");
+  auto large = buy();
+  large.confirm_high_value_ = true;
+  REQUIRE(client->place(large));
+  CHECK(script->sent_[0].body_.find(R"("confirm":true)") != std::string::npos);
+}
+
+TEST_CASE("a cancel succeeds on an empty body where its call says so and needs the words it reads", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(200, R"({"id":"1"})");
+  script->add(204, "{}");
+  script->add(204, "");
+  REQUIRE(client->place(buy()));
+  CHECK(!client->cancel("1"));
+  CHECK(client->cancel("1"));
+
+  auto demo_script = std::make_shared<Script>();
+  forms::Config settings;
+  settings.env_ = "demo";
+  settings.login_.key_ = "K";
+  auto demo = connect<Forms>(demo_script, settings);
+  demo_script->add(200, R"({"id":"1"})");
+  demo_script->add(200, R"({"id":""})");
+  demo_script->add(200, R"({"id":"1"})");
+  REQUIRE(demo->place(buy()));
+  const auto blank = demo->cancel("1");
+  REQUIRE(!blank);
+  CHECK(blank.error().category_ == atl::ErrorCategory::PROTOCOL);
+  CHECK(demo->cancel("1"));
+}

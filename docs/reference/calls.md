@@ -31,7 +31,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `request` | the request's fields, each a template |
 | `body` | where `request` goes: `query`, `json` or `form`; `query` for GET and DELETE and `json` otherwise by default |
 | `response` | what the reply's fields mean ([Replies](replies.md)) |
-| `ok` | the replies that are a success, in place of `[response]`'s |
+| `ok` | the replies that are a success, in place of `[response]`'s; for cancel, `body = "empty"` takes a reply with no body |
 | `refused` | place and cancel: the replies that prove a refusal |
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
@@ -116,6 +116,7 @@ A call has these values:
 | `{currency}` | buying_power | never |
 | `{side}`, `{order_type}`, `{time_in_force}`, `{venue}` | place, cancel | never, but `{venue?}` leaves an unspecified venue out |
 | `{quantity}` | place | never |
+| `{confirm_high_value}` | place: `true` where the order confirms a high value; a JSON body sends it as a boolean | when not confirmed |
 | `{price}` | place, cancel | for a market order |
 | `{order_id}`, `{branch}` | cancel: the parts of the order's reference | never |
 | `{from FORMAT}`, `{to FORMAT}` | order_history: the first and the last day | never |

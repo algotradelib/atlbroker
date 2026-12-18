@@ -25,6 +25,8 @@ pub enum Name {
     Branch,
     Token,
     Now,
+    /// An order's flag, `true` or absent: a JSON body sends it as a boolean.
+    ConfirmHighValue,
     Login(String),
     Option(String),
 }
@@ -56,6 +58,7 @@ impl Name {
             "branch" => Name::Branch,
             "token" => Name::Token,
             "now" => Name::Now,
+            "confirm_high_value" => Name::ConfirmHighValue,
             _ => return None,
         })
     }

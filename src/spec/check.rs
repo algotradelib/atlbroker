@@ -123,7 +123,7 @@ fn binds(spec: &Spec, name: &Name, op: Option<Op>, headers: bool) -> bool {
         Interval | Count | Before | Adjusted => op == Op::Bars,
         Currency => op == Op::BuyingPower,
         Side | OrderType | TimeInForce | Venue | Price => op.is_order(),
-        Quantity => op == Op::Place,
+        Quantity | ConfirmHighValue => op == Op::Place,
         OrderId => op == Op::Cancel,
         Branch => op == Op::Cancel && spec.reference.parts.contains(&"branch"),
         From | To => op == Op::OrderHistory,
@@ -194,7 +194,7 @@ fn placeholders(spec: &Spec, op: Option<Op>, call: &str, t: &Template, err: &mut
 /// Whether a value may be absent where a call has it, a market order's price aside.
 fn optional(spec: &Spec, name: &Name) -> bool {
     match name {
-        Name::Before => true,
+        Name::Before | Name::ConfirmHighValue => true,
         Name::Login(f) => spec
             .login
             .iter()

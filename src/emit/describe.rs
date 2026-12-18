@@ -394,6 +394,7 @@ fn name(n: &Name) -> &'static str {
         Name::Branch => "BRANCH",
         Name::Token => "TOKEN",
         Name::Now => "NOW",
+        Name::ConfirmHighValue => "CONFIRM_HIGH_VALUE",
         Name::Login(_) => "LOGIN",
         Name::Option(_) => "OPTION",
     }
@@ -418,7 +419,7 @@ fn cond(spec: &Spec, c: &Cond) -> String {
     let e = &spec.envelope;
     let status = c.key == "status";
     let path = match c.key.as_str() {
-        "status" => String::new(),
+        "status" | "body" => String::new(),
         "code" => e.code.as_ref().map_or("code".to_string(), |(p, _)| p.clone()),
         "message" => e.message.as_ref().map_or("message".to_string(), |(p, _)| p.clone()),
         other => other.to_string(),

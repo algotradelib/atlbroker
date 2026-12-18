@@ -81,13 +81,18 @@ response."balances[last asset={currency}]" = { free = "cash" }
 [place]
 method = "POST"
 path = "/orders"
-request = { code = "{symbol}", side = "{side}", ord = "{order_type}", tif = { limit = "{time_in_force}" }, qty = "{quantity}", price = "{price?}", venue = "{venue?}" }
+request = { code = "{symbol}", side = "{side}", ord = "{order_type}", tif = { limit = "{time_in_force}" }, qty = "{quantity}", price = "{price?}", venue = "{venue?}", confirm = "{confirm_high_value?}" }
 response = { id = "order_id" }
 
 [cancel]
 method = "DELETE"
 path = "/orders/{id}"
 request = { id = "{order_id}" }
+ok = { status = 204, body = "empty" }
+
+[cancel.demo]
+ok = { status = "2xx" }
+response = { id = "order_id" }
 
 [working_orders]
 incomplete = "the forms broker lists no working orders"

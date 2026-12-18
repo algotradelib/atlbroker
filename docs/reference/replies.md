@@ -114,6 +114,7 @@ too_late = { status = 200, result = "9", code = ["E2001"], acknowledgement = { "
 
 A refusal is listed only where the broker's document says the order was declined.
 After an order is sent, any other failure leaves its outcome unknown, whatever its status, so a run reads the account before it decides.
+A cancel succeeds only with the words its `response` maps, each a text that is not empty; with `ok = { status = 204, body = "empty" }` a reply with no body succeeds.
 A refusal may be a status alone where the broker refuses before any route, such as a 401 from its gateway.
 
 `acknowledgement` names the fields that carry an acknowledgement, and the forms in which they are empty: `""` is absent or the empty text, and `0` is also a number zero or a text of zeros.

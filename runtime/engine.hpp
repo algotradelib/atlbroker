@@ -43,6 +43,7 @@ enum class Name {
   BRANCH,
   TOKEN,
   NOW,
+  CONFIRM_HIGH_VALUE,
   LOGIN,
   OPTION,
 };
@@ -1294,7 +1295,15 @@ public:
       if (placed.type_ == atl::OrderType::LIMIT && placed.price_) {
         values.text_[Name::PRICE] = placed.price_->str();
       }
-      write(chosen(spec_->cancel_, values), values);
+      const auto& call = chosen(spec_->cancel_, values);
+      const auto http = write(call, values);
+      const Reply reply(http);
+      for (const auto& word : call.response_) {
+        const auto written = reply.root() == nullptr ? std::nullopt : text(call, reply.root(), word.word_);
+        if (!written || written->empty()) {
+          throw Failure{unknown("cancel: the reply has no " + word.word_ + "; the outcome is unknown", reply.status())};
+        }
+      }
       return true;
     });
     return done ? std::nullopt : std::optional<atl::BrokerError>(std::move(done.error()));
@@ -1336,6 +1345,9 @@ private:
     values.text_[Name::ORDER_TYPE] = word_of(order.type_);
     values.text_[Name::TIME_IN_FORCE] = word_of(order.time_in_force_);
     values.text_[Name::VENUE] = std::string(atl::venue_name(order.venue_));
+    if (order.confirm_high_value_) {
+      values.text_[Name::CONFIRM_HIGH_VALUE] = "true";
+    }
     return values;
   }
 
@@ -1579,11 +1591,15 @@ private:
       in_path.push_back(segment.text_);
     }
     std::vector<std::pair<std::string, std::string>> fields;
+    std::vector<std::string> booleans;
     for (const auto& field : call.request_) {
       if (std::find(in_path.begin(), in_path.end(), field.name_) != in_path.end()) {
         continue;
       }
       if (const auto* one = pick(field.value_, env_, values.side_, values.type_)) {
+        if (one->size() == 1 && one->front().value_ && one->front().name_ == Name::CONFIRM_HIGH_VALUE) {
+          booleans.push_back(field.name_);
+        }
         if (auto sent = render(*one, values, field.name_, dry)) {
           fields.emplace_back(field.name_, std::move(*sent));
         }
@@ -1628,6 +1644,8 @@ private:
             *same = json::array{*same};
           }
           same->as_array().emplace_back(sent);
+        } else if (std::find(booleans.begin(), booleans.end(), name) != booleans.end()) {
+          body[name] = sent == "true";
         } else {
           body[name] = sent;
         }
@@ -1653,7 +1671,10 @@ private:
     for (const auto& cond : pred) {
       bool any = false;
       std::optional<std::string> written;
-      if (!cond.status_) {
+      if (!cond.status_ && cond.path_.empty()) {
+        // A condition with no path is on the body: `empty` where it has no bytes.
+        written = reply.http_.body().empty() ? "empty" : "";
+      } else if (!cond.status_) {
         written = reply.text(cond.path_);
       }
       for (const auto& lit : cond.lits_) {
@@ -1799,7 +1820,10 @@ private:
     const auto request = build(call, values, {});
     auto http = dispatch(request, true);
     const Reply reply(http);
-    if (success(call, reply) && reply.root() != nullptr) {
+    const bool empty = call.ok_ && std::any_of(call.ok_->begin(), call.ok_->end(), [](const Cond& cond) {
+      return !cond.status_ && cond.path_.empty();
+    });
+    if (success(call, reply) && (reply.root() != nullptr || empty)) {
       return http;
     }
     std::vector<Ack> acknowledgements;

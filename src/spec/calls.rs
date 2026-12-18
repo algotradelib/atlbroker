@@ -1,7 +1,7 @@
 //! The operations' sections and `[token]`: where a call goes and what it sends.
 
 use super::hosts::{ENVIRONMENTS, INTERVALS};
-use super::outcomes::{Pred, Refusal};
+use super::outcomes::{Lit, Pred, Refusal};
 use super::tables::Mapped;
 use super::template::Template;
 use super::{Op, Reader};
@@ -372,7 +372,21 @@ impl Reader<'_> {
                     ),
                     None => {}
                 },
-                "ok" => call.ok = self.pred(&e.value, &what),
+                "ok" => {
+                    call.ok = self.pred(&e.value, &what);
+                    for c in call.ok.iter().flat_map(|p| &p.conds).filter(|c| c.key == "body") {
+                        if op != Some(Op::Cancel)
+                            || !matches!(c.lits.as_slice(), [(None, Lit::Text(t))] if t == "empty")
+                        {
+                            self.error(
+                                Code::BadValue,
+                                "`body = \"empty\"` is a success for cancel only, which needs no reply",
+                                c.span,
+                                "here",
+                            );
+                        }
+                    }
+                }
                 "stamp" | "in_progress" | "order" => {
                     let (choices, flag): (&[&str], &mut bool) = match e.key.as_str() {
                         "stamp" => (&["open", "close"], &mut call.close_stamp),
