@@ -1222,9 +1222,11 @@ TEST_CASE("a refusal may hold in one environment or by a field's kind and thrott
   script->add(400, R"({"code":"E9"})");
   script->add(404, R"({"msg":"404"})");
   script->add(404, R"({"msg":"","data":[]})");
+  script->add(404, R"({"msg":1.5})");
   script->add(403, R"({"code":"SLOW"})");
   CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
   CHECK(outcome(client->place(buy())) == SendOutcome::REJECTED);
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
   CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
   const auto slow = client->quote(us("AAPL"));
   REQUIRE(!slow);
@@ -1292,6 +1294,12 @@ TEST_CASE("a throttled reply states its wait in a header or by its rule", "[form
   CHECK(wait(429, "{}", {{"Retry-After", "7"}}) == std::chrono::seconds(7));
   CHECK(wait(403, R"({"code":"SLOW"})", {}) == std::chrono::seconds(2));
   CHECK(!wait(429, "{}", {}));
+  auto ordering = std::make_shared<Script>();
+  auto orders = forms_client(ordering);
+  ordering->add(401, R"({"code":"SLOW"})", {{"Retry-After", "9"}});
+  const auto slow = orders->place(buy());
+  REQUIRE(!slow);
+  CHECK(slow.error().retry_after_ == std::chrono::seconds(9));
 
   auto script = std::make_shared<Script>();
   strict::Config settings;
@@ -1494,7 +1502,7 @@ TEST_CASE("bars go back from the oldest row only when asked and keep the newest"
   REQUIRE(paged.value().bars_.size() == 4);
   CHECK(paged.value().bars_[0].timestamp_ == script->now_ - std::chrono::minutes(14));
   REQUIRE(script->sent_.size() == 3);
-  CHECK(script->sent_[2].target_ != script->sent_[1].target_);
+  CHECK(script->sent_[2].target_.find("to=2026-03-02T15%3A46%3A58Z") != std::string::npos);
 
   CHECK(outcome(client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 6))) == SendOutcome::REFUSED_LOCALLY);
   CHECK(script->sent_.size() == 3);
@@ -1539,9 +1547,34 @@ TEST_CASE("a partial series ends at a repeated cursor and returns it", "[forms]"
   };
   script->add(200, R"({"next":"c1","rows":[)" + bar(11) + "," + bar(12) + "]}");
   script->add(200, R"({"next":"c1","rows":[)" + bar(13) + "," + bar(14) + "]}");
+  script->add(200, R"({"next":"c9","rows":[)" + bar(11) + "," + bar(12) + "]}");
   const auto series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 9));
   REQUIRE(series);
   CHECK(series.value().bars_.size() == 4);
   CHECK(series.value().next_cursor_ == std::optional<std::string>("c1"));
   CHECK(script->sent_.size() == 2);
+  const auto met = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2));
+  REQUIRE(met);
+  CHECK(met.value().next_cursor_ == std::optional<std::string>("c9"));
+}
+
+TEST_CASE("bars going back stop at the day asked", "[forms]") {
+  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+    EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519"), &EVP_PKEY_free
+  );
+  std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new(BIO_s_mem()), &BIO_free);
+  REQUIRE(PEM_write_bio_PrivateKey(bio.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr) == 1);
+  char* data = nullptr;
+  const auto size = BIO_get_mem_data(bio.get(), &data);
+  auto script = std::make_shared<Script>();
+  auto client = signed_client<EdSign>(script, std::string(data, static_cast<std::size_t>(size)));
+  script->add(
+    200,
+    R"({"rows":[{"t":1772427660000,"o":"1","h":"2","l":"1","c":"2","v":"5"},)"
+    R"({"t":1772427600000,"o":"1","h":"2","l":"1","c":"2","v":"5"}]})"
+  );
+  const auto series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 5));
+  REQUIRE(series);
+  CHECK(series.value().bars_.size() == 2);
+  CHECK(script->sent_.size() == 1);
 }

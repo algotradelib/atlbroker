@@ -1968,7 +1968,7 @@ private:
           any = any || (lit.is_ == "absent" && found == Found::ABSENT) ||
             (found == Found::VALUE &&
               ((lit.is_ == "object" && value->is_object()) ||
-                (lit.is_ == "text" && value->is_string() && !value->as_string().empty())));
+                (lit.is_ == "text" && value->is_string() && !fraction(*value) && !value->as_string().empty())));
           continue;
         }
         const bool body = !cond.status_ && cond.path_.empty() && lit.text_ == "any";
@@ -2697,16 +2697,9 @@ private:
         }
         enough = take(row) || enough;
       }
-      const bool asked = !values.through_ || *values.through_ || paging == nullptr || paging->always_;
-      if (
-        enough || paging == nullptr || !asked || (paging->page_size_ > 0 && items.size() < paging->page_size_) ||
-        (paging->partial_ && taken == 0)
-      ) {
-        return cursor;
-      }
       std::vector<std::pair<std::string, std::string>> next;
-      bool complete = !paging->carry_.empty();
-      for (const auto& carry : paging->carry_) {
+      bool complete = paging != nullptr && !paging->carry_.empty();
+      for (const auto& carry : paging != nullptr ? paging->carry_ : std::vector<Carry>{}) {
         const json::value* last = nullptr;
         const bool row = carry.from_.rfind("last.", 0) == 0;
         if (row && !items.empty()) {
@@ -2719,8 +2712,14 @@ private:
           complete = false;
         }
       }
-      if (!next.empty()) {
-        cursor = next.front().second;
+      // A partial series carries this page's cursor, none where it has none or adds no row.
+      cursor = complete && taken > 0 ? std::optional<std::string>(next.front().second) : std::nullopt;
+      const bool asked = !values.through_ || *values.through_ || paging == nullptr || paging->always_;
+      if (
+        enough || paging == nullptr || !asked || (paging->page_size_ > 0 && items.size() < paging->page_size_) ||
+        (paging->partial_ && taken == 0)
+      ) {
+        return cursor;
       }
       if (paging->more_) {
         if (reply.absent(paging->more_->path_)) {
@@ -2761,7 +2760,8 @@ private:
           return cursor;
         }
         const auto before = *oldest + std::chrono::milliseconds(*paging->back_);
-        if (paging->same_day_ && !(local_date(before, offset(before)) == local_date(*oldest, offset(*oldest)))) {
+        const auto asked = values.before_.value_or(now_());
+        if (paging->same_day_ && !(local_date(before, offset(before)) == local_date(asked, offset(asked)))) {
           return cursor;
         }
         if (back && before >= *back) {

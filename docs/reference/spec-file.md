@@ -76,7 +76,7 @@ data = "https://data.example.com"
 A host that differs by environment gives a URL for `real`, `demo` or both.
 The environments of a spec are those its hosts name, `real` when none does, and every host serves each of them.
 A call goes to `rest` unless its `host` names another.
-A host in table form may take a request budget, `budget = { per_second = 10, burst = 1, reserve = 2 }`: requests wait until it admits them, orders and the token using the `reserve` part of the burst that reads cannot.
+A host in table form may take a request budget, `budget = { per_second = 1, burst = 10, reserve = 2 }`: requests wait until it admits them, orders and the token using the `reserve` part of the burst that reads cannot.
 Without a budget nothing is paced.
 
 ## `[headers]`

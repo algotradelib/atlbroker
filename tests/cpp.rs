@@ -183,6 +183,11 @@ fn generated_headers() {
         "[place]\nmethod = \"POST\"\n",
         "[place]\nmethod = \"POST\"\nbody = \"form\"\n",
     );
+    ed = edit(
+        &ed,
+        "carry = { until = \"last.t\" }\n",
+        "before = \"oldest - 1s same day\"\nalways = true\n",
+    );
     ed.push_str("\n[signing]\nscheme = \"ed25519\"\nkey = \"{login.secret}\"\n");
     generate(&out, "edsign", &ed, &[]);
     let mut jwt = edit(&keyed, "name = \"forms\"", "name = \"jwt\"");

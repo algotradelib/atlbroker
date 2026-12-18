@@ -95,7 +95,7 @@ A quote that reads `currency` is in the one it states; a series of bars is in it
 The two listings also read every part of the order's reference, and so does `[place]`, but for `symbol` where it sends `{symbol}`.
 
 A reply field read as `side`, `order_type`, `time_in_force` or `status` goes through the field's [value table](calls.md#value-tables), if it has one, whose words are of that kind.
-A status is one of `open`, `partially filled`, `filled`, `canceled`, `rejected`, `expired`, `cancel pending`, `replace pending` and `replaced`.
+A status is one of `open`, `partially filled`, `filled`, `canceled`, `rejected`, `expired`, `cancel pending`, `replace pending`, `replaced`, `cancel rejected` and `replace rejected`.
 A listed order's status is read only so: a listing refuses nothing, and a refusal is only an order call's.
 
 A listed order carries:
