@@ -288,16 +288,24 @@ impl Reader<'_> {
         self.table(block, "", KEYS);
         let name = match block.get("name") {
             Some(e) => {
-                let name = self.str_of(&e.value, "`name`").unwrap_or_default().to_string();
-                if !name.is_empty() && !is_name(&name) {
-                    self.error(
-                        Code::BadValue,
-                        format!("`name` is a lowercase letter, then lowercase letters, digits and `_`, not `{name}`"),
-                        e.value.span,
-                        "here",
-                    );
+                let name = self.str_of(&e.value, "`name`").map(String::from);
+                let problem = match name.as_deref() {
+                    None => None,
+                    Some(n) if !is_name(n) => Some(format!(
+                        "`name` is a lowercase letter, then lowercase letters, digits and `_`, not `{n}`"
+                    )),
+                    Some(n) if n.contains("__") => Some(format!(
+                        "`name` names the broker's C++ namespace, and `{n}` has `__`, which C++ reserves"
+                    )),
+                    Some(n) if CPP_KEYWORDS.contains(&n) => Some(format!(
+                        "`name` names the broker's C++ namespace, and `{n}` is a C++ keyword"
+                    )),
+                    Some(_) => None,
+                };
+                if let Some(message) = problem {
+                    self.error(Code::BadValue, message, e.value.span, "here");
                 }
-                name
+                name.unwrap_or_default()
             }
             None => {
                 self.error(Code::MissingKey, "a spec needs `name`", anchor, "in this spec");
@@ -429,6 +437,103 @@ impl Reader<'_> {
     }
 }
 
+/// The keywords and alternative tokens of C++, up to C++26, which no namespace is named.
+const CPP_KEYWORDS: &[&str] = &[
+    "alignas",
+    "alignof",
+    "and",
+    "and_eq",
+    "asm",
+    "auto",
+    "bitand",
+    "bitor",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "char8_t",
+    "char16_t",
+    "char32_t",
+    "class",
+    "co_await",
+    "co_return",
+    "co_yield",
+    "compl",
+    "concept",
+    "const",
+    "const_cast",
+    "consteval",
+    "constexpr",
+    "constinit",
+    "continue",
+    "contract_assert",
+    "decltype",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "dynamic_cast",
+    "else",
+    "enum",
+    "explicit",
+    "export",
+    "extern",
+    "false",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "not",
+    "not_eq",
+    "nullptr",
+    "operator",
+    "or",
+    "or_eq",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "reinterpret_cast",
+    "requires",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "static_assert",
+    "static_cast",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "thread_local",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typeid",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "wchar_t",
+    "while",
+    "xor",
+    "xor_eq",
+];
+
 /// A lowercase letter, then lowercase letters, digits and `_`.
 pub fn is_name(text: &str) -> bool {
     let mut chars = text.chars();
@@ -536,6 +641,15 @@ pub(crate) mod tests {
     #[test]
     fn two_api_tables_are_refused() {
         assert_eq!(codes("[[api]]\nname = \"a\"\n"), [Code::ApiArray]);
+    }
+
+    #[test]
+    fn the_name_is_a_cpp_namespace() {
+        for bad in ["", "Sample", "class", "and", "a__b"] {
+            let text = sample_with("name = \"sample\"", &format!("name = \"{bad}\""));
+            assert_eq!(codes(&text), [Code::BadValue], "{bad}");
+        }
+        assert!(codes(&sample_with("name = \"sample\"", "name = \"kis_2\"")).is_empty());
     }
 
     #[test]
