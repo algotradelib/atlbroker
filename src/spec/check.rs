@@ -2,7 +2,7 @@
 
 use super::calls::{Call, PathPiece, SIDES};
 use super::outcomes::may_overlap;
-use super::tables::{kind_words, reply_kind, required};
+use super::tables::{kind_words, of_kind, reply_kind, required};
 use super::template::{Absent, Name, Template};
 use super::{Op, Spec};
 use crate::diag::{Code, Diag, Span};
@@ -308,7 +308,11 @@ fn order_types(spec: &Spec, call: &Call, env: &str, side: &str) -> Vec<&'static 
         if t.placeholders().any(|p| p.name == Name::OrderType)
             && let Some(table) = spec.values.iter().find(|v| v.field == f.name)
         {
-            out.retain(|w| table.entries.iter().any(|(_, word, _)| word == w));
+            let sent = table.sent();
+            out.retain(|w| {
+                sent.iter()
+                    .any(|s| s == w || s.strip_prefix(w).is_some_and(|l| l.starts_with(' ')))
+            });
         }
     }
     out
@@ -522,7 +526,7 @@ fn tables(spec: &Spec, call: &Call, seen: &mut Vec<(String, &'static str)>, err:
             };
             table_words(spec, &f.name, kind, seen, err);
             let mut words: Vec<&str> = match spec.values.iter().find(|t| t.field == f.name) {
-                Some(t) => t.entries.iter().map(|(_, w, _)| w.as_str()).collect(),
+                Some(t) => t.sent(),
                 None => kind_words(kind).to_vec(),
             };
             words.sort_unstable();
@@ -558,15 +562,15 @@ fn table_words(spec: &Spec, field: &str, kind: &'static str, seen: &mut Vec<(Str
     }
     seen.push((field.to_string(), kind));
     let words = kind_words(kind);
-    for (code, word, span) in &table.entries {
-        if !words.contains(&word.as_str()) {
+    for (code, word, span) in table.words() {
+        if !of_kind(word, kind) {
             err(
                 Code::UnknownWord,
                 format!(
                     "`{code}` reads as `{word}`, which is not a {kind}: {}",
                     words.join(", ")
                 ),
-                *span,
+                span,
                 "here",
             );
         }

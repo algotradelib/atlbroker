@@ -1,0 +1,88 @@
+# A made-up broker for atlbroker's tests of the reply, request and call forms the examples need.
+name = "forms"
+doc = "Forms Exchange, invented for tests"
+
+[market]
+country = "US"
+venue = "unspecified"
+currency = "USD"
+utc_offset = "+00:00"
+intervals = ["1m", "1d"]
+
+[login]
+key = {}
+
+[hosts]
+rest = "https://api.forms.test"
+
+[headers]
+X-Key = "{login.key}"
+
+[response]
+ok = { status = "2xx" }
+code = "code"
+message = "msg"
+
+[orders]
+reference = "{order_id}"
+
+# The next page goes on from the last row's time.
+[paging.back]
+carry = { until = "last.at" }
+max_pages = 3
+
+[quote]
+method = "GET"
+path = "/quote"
+request = { code = "X{symbol}" }
+response."data.0" = { code = "symbol from X{}", last = "price unsigned", vol = "volume unless 0" }
+
+[bars]
+method = "GET"
+path = "/bars"
+request = { code = "{symbol}", count = "{count}" }
+response.rows = { t = "time epoch ms", o = "open", h = "high", l = "low", c = "close", v = "volume" }
+
+[holdings]
+method = "GET"
+path = "/holdings"
+response.rows = { asset = "symbol KRW-{}", free = ["sellable", "quantity"], locked = "quantity" }
+
+[instrument]
+method = "GET"
+path = "/instruments"
+no_match = "not_listed"
+response."result[first ticker={symbol}]" = { ticker = "symbol", name = "name" }
+
+[buying_power]
+method = "GET"
+path = "/balances"
+no_match = "zero"
+response."balances[last asset={currency}]" = { free = "cash" }
+
+[place]
+method = "POST"
+path = "/orders"
+request = { code = "{symbol}", side = "{side}", ord = "{order_type}", tif = "{time_in_force}", qty = "{quantity}", price = "{price?}" }
+response = { id = "order_id" }
+
+[cancel]
+method = "DELETE"
+path = "/orders/{id}"
+request = { id = "{order_id}" }
+
+[working_orders]
+incomplete = "the forms broker lists no working orders"
+
+[order_history]
+method = "GET"
+path = "/history"
+paging = "back"
+request = { from = "{from YYYYMMDD}", to = "{to YYYYMMDD}" }
+response.rows = { id = "order_id", code = "symbol", lbl = "side", ord = "order_type", tif = "time_in_force", qty = "quantity", at = "ordered_at epoch ms" }
+
+[values]
+side = { B = "buy", S = "sell" }
+lbl = { contains = { BUY = "buy", SELL = "sell" } }
+ord = { "00" = "limit day", "11" = "limit ioc", "01" = "market day" }
+tif = { G = ["gtc", "fok"], IOC = "ioc", X = { read = "ioc" }, omit = ["day"] }

@@ -14,8 +14,41 @@ pub struct Mapped {
     pub key: String,
     pub word: Word,
     pub format: Option<Format>,
+    pub form: Option<Form>,
     pub span: Span,
 }
+
+/// How a word's text is changed as it is read: `unsigned`, `unless 0`, `KRW-{}` (added) or `from A{}` (stripped).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Form {
+    Unsigned,
+    UnlessZero,
+    Add(String),
+    Strip(String),
+}
+
+/// The words read as numbers.
+const NUMBERS: &[Word] = &[
+    "price",
+    "volume",
+    "open",
+    "high",
+    "low",
+    "close",
+    "traded_value",
+    "quantity",
+    "sellable",
+    "average_price",
+    "last_price",
+    "market_value",
+    "profit_loss",
+    "lot",
+    "tick",
+    "cash",
+    "filled",
+    "remaining",
+    "expires_in",
+];
 
 pub type Word = &'static str;
 
@@ -24,7 +57,40 @@ pub type Word = &'static str;
 pub struct Table {
     pub field: String,
     pub span: Span,
+    /// Codes sent and read; several words to one code are several entries.
     pub entries: Vec<(String, String, Span)>,
+    /// `CODE = { read = "word" }`: read, never sent.
+    pub read_only: Vec<(String, String, Span)>,
+    /// `omit = [words]`: words that leave the field out.
+    pub omit: Vec<(String, Span)>,
+    /// `contains = { ... }`: a reply's text is read by a code it holds.
+    pub contains: bool,
+}
+
+impl Table {
+    /// Every word the table holds, with its code (empty for `omit`).
+    pub fn words(&self) -> impl Iterator<Item = (&str, &str, Span)> {
+        self.entries
+            .iter()
+            .chain(&self.read_only)
+            .map(|(c, w, s)| (c.as_str(), w.as_str(), *s))
+            .chain(self.omit.iter().map(|(w, s)| ("", w.as_str(), *s)))
+    }
+
+    /// The words it sends, `omit`'s included.
+    pub fn sent(&self) -> Vec<&str> {
+        let sent = self.entries.iter().map(|(_, w, _)| w.as_str());
+        sent.chain(self.omit.iter().map(|(w, _)| w.as_str())).collect()
+    }
+}
+
+/// A word of a kind, or for order type and time in force a pair of both such as `limit ioc`.
+pub fn of_kind(word: &str, kind: &str) -> bool {
+    let pair = |w: &str| {
+        w.rsplit_once(' ')
+            .is_some_and(|(t, l)| kind_words("order_type").contains(&t) && kind_words("time_in_force").contains(&l))
+    };
+    kind_words(kind).contains(&word) || matches!(kind, "order_type" | "time_in_force") && pair(word)
 }
 
 /// The words a reply may be read as, by call; `[token]` is `None`.
@@ -50,7 +116,17 @@ pub fn words(op: Option<Op>) -> &'static [Word] {
     match op {
         None => &["token", "expires_in", "expires_at"],
         Some(Op::Quote) => &["symbol", "price", "volume", "date", "time"],
-        Some(Op::Bars) => &["date", "time", "open", "high", "low", "close", "volume", "traded_value"],
+        Some(Op::Bars) => &[
+            "symbol",
+            "date",
+            "time",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "traded_value",
+        ],
         Some(Op::Holdings) => &[
             "symbol",
             "name",
@@ -149,16 +225,27 @@ impl Reader<'_> {
                 format!("{at}.{}", e.key)
             };
             match &e.value.kind {
+                _ if e.key.contains('[') && !self.pick(&e.key, e.key_span, op) => {}
                 Kind::Table(_) => self.mapped(&e.value, &format!("{path}.{}", e.key), &field, op, out),
-                Kind::Str(text) => {
-                    if let Some((word, format)) = self.word(text, e.value.span, op) {
-                        out.push(Mapped {
-                            path: field,
-                            key: e.key.clone(),
-                            word,
-                            format,
-                            span: e.value.span,
-                        });
+                Kind::Str(_) | Kind::Array(_) => {
+                    let texts: Vec<&Node> = match &e.value.kind {
+                        Kind::Array(items) => items.iter().collect(),
+                        _ => vec![&e.value],
+                    };
+                    for node in texts {
+                        let Some(text) = self.str_of(node, &format!("`{path}.{}`", e.key)) else {
+                            continue;
+                        };
+                        if let Some((word, format, form)) = self.word(text, node.span, op) {
+                            out.push(Mapped {
+                                path: field.clone(),
+                                key: e.key.clone(),
+                                word,
+                                format,
+                                form,
+                                span: node.span,
+                            });
+                        }
                     }
                 }
                 _ => self.error(
@@ -175,8 +262,33 @@ impl Reader<'_> {
         }
     }
 
-    /// `WORD` or `WORD FORMAT`.
-    fn word(&mut self, text: &str, span: Span, op: Option<Op>) -> Option<(Word, Option<Format>)> {
+    /// A row pick, `name[field=value]` with `first ` or `last ` before the field where rows may repeat; the value is
+    /// literal or `{symbol}`, or `{currency}` in buying power.
+    fn pick(&mut self, key: &str, span: Span, op: Option<Op>) -> bool {
+        let inner = key
+            .split_once('[')
+            .and_then(|(_, rest)| rest.strip_suffix(']'))
+            .map(|p| p.strip_prefix("first ").or(p.strip_prefix("last ")).unwrap_or(p));
+        let value = inner
+            .and_then(|p| p.split_once('='))
+            .filter(|(f, v)| !f.is_empty() && !v.is_empty());
+        let ok = value.is_some_and(|(f, v)| {
+            let bad = |t: &str| t.contains(['.', '[', ']', '{', '}', '=']);
+            !bad(f) && (v == "{symbol}" || v == "{currency}" && op == Some(Op::BuyingPower) || !bad(v))
+        });
+        if !ok {
+            self.error(
+                Code::BadValue,
+                format!("`{key}` is not a row pick: `name[field=value]`, `first` or `last` before the field, the value literal or `{{symbol}}`"),
+                span,
+                "here",
+            );
+        }
+        ok
+    }
+
+    /// `WORD`, `WORD FORMAT` for a date or a time, or `WORD FORM`.
+    fn word(&mut self, text: &str, span: Span, op: Option<Op>) -> Option<(Word, Option<Format>, Option<Form>)> {
         let (name, format) = match text.split_once(' ') {
             Some((n, f)) => (n, Some(f.trim())),
             None => (text, None),
@@ -197,6 +309,19 @@ impl Reader<'_> {
             return None;
         };
         let dated = DATED.contains(&word);
+        let numeric = NUMBERS.contains(&word);
+        let form = match format.filter(|_| !dated) {
+            Some("unsigned") if numeric => Some(Form::Unsigned),
+            Some("unless 0") if numeric => Some(Form::UnlessZero),
+            Some(f) if word == "symbol" && f.matches("{}").count() == 1 => Some(match f.strip_prefix("from ") {
+                Some(strip) => Form::Strip(strip.to_string()),
+                None => Form::Add(f.to_string()),
+            }),
+            _ => None,
+        };
+        if form.is_some() {
+            return Some((word, None, form));
+        }
         let format = match (format, dated) {
             (None, false) => None,
             (None, true) => {
@@ -235,7 +360,7 @@ impl Reader<'_> {
                 }
             },
         };
-        Some((word, format))
+        Some((word, format, None))
     }
 
     /// `[values]`: a table per field, from the broker's code to the plain word.
@@ -253,15 +378,63 @@ impl Reader<'_> {
                 field: e.key.clone(),
                 span: e.key_span,
                 entries: vec![],
+                read_only: vec![],
+                omit: vec![],
+                contains: false,
             };
             for c in codes {
-                if let Some(word) = self.str_of(&c.value, &format!("`{path}.{}`", c.key)) {
-                    table.entries.push((c.key.clone(), word.to_string(), c.value.span));
+                let what = format!("`{path}.{}`", c.key);
+                match (c.key.as_str(), &c.value.kind) {
+                    ("contains", Kind::Table(inner)) => {
+                        table.contains = true;
+                        for i in inner {
+                            if let Some(word) = self.str_of(&i.value, &format!("`{path}.contains.{}`", i.key)) {
+                                table.entries.push((i.key.clone(), word.to_string(), i.value.span));
+                            }
+                        }
+                    }
+                    ("omit", _) => {
+                        for (word, span) in self.words_of(&c.value, &what) {
+                            table.omit.push((word, span));
+                        }
+                    }
+                    (_, Kind::Table(inner)) => match &inner[..] {
+                        [r] if r.key == "read" => {
+                            if let Some(word) = self.str_of(&r.value, &format!("`{path}.{}.read`", c.key)) {
+                                table.read_only.push((c.key.clone(), word.to_string(), r.value.span));
+                            }
+                        }
+                        _ => self.error(
+                            Code::UnknownKey,
+                            format!("{what} is a word, a list of words or `{{ read = \"word\" }}`"),
+                            c.value.span,
+                            "here",
+                        ),
+                    },
+                    _ => {
+                        for (word, span) in self.words_of(&c.value, &what) {
+                            table.entries.push((c.key.clone(), word, span));
+                        }
+                    }
                 }
             }
             out.push(table);
         }
         out
+    }
+}
+
+impl Reader<'_> {
+    /// A word, or a list of words.
+    fn words_of(&mut self, node: &Node, what: &str) -> Vec<(String, Span)> {
+        let items: Vec<&Node> = match &node.kind {
+            Kind::Array(items) => items.iter().collect(),
+            _ => vec![node],
+        };
+        items
+            .into_iter()
+            .filter_map(|n| self.str_of(n, what).map(|w| (w.to_string(), n.span)))
+            .collect()
     }
 }
 

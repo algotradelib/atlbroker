@@ -2,6 +2,7 @@
 // library's `BlockingSession` and a scripted transport that records every request.
 
 #include <edge.hpp>
+#include <forms.hpp>
 #include <omitted.hpp>
 #include <sample.hpp>
 #include <sideless.hpp>
@@ -127,10 +128,12 @@ struct Broker {
 };
 
 template <class Namespace>
-auto connect(const std::shared_ptr<Script>& script) {
+auto connect(
+  const std::shared_ptr<Script>& script, typename Namespace::Config settings = config<typename Namespace::Config>()
+) {
   using Client = typename Namespace::Client;
   typename Namespace::Operations operations(
-    config<typename Namespace::Config>(),
+    std::move(settings),
     [script](const typename Namespace::Request& request) {
       return script->answer(request);
     },
@@ -177,6 +180,24 @@ struct Sideless {
   using Config = sideless::Config;
   using Request = sideless::engine::Request;
 };
+
+struct Forms {
+  using Client = forms::Client;
+  using Operations = forms::Operations;
+  using Config = forms::Config;
+  using Request = forms::engine::Request;
+};
+
+auto forms_client(const std::shared_ptr<Script>& script) {
+  forms::Config settings;
+  settings.env_ = "real";
+  settings.login_.key_ = "K";
+  return connect<Forms>(script, settings);
+}
+
+atl::InstrumentId us(std::string symbol) {
+  return atl::InstrumentId{atl::Country::US, atl::Venue::UNSPECIFIED, std::move(symbol)};
+}
 
 auto sample_client(const std::shared_ptr<Script>& script) {
   return connect<Sample>(script);
@@ -752,4 +773,100 @@ TEST_CASE("a token is renewed five minutes before it expires", "[before dispatch
     REQUIRE(client->place(buy()));
   }
   CHECK(script->tokens_ == 2);
+}
+
+TEST_CASE("an index step reads a row whose words strip unsign and skip a zero", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(200, R"({"data":[{"code":"XAAPL","last":"-101.5","vol":"0"}]})");
+  script->add(200, R"({"data":[{"code":"XMSFT","last":"1","vol":"5"}]})");
+  const auto quote = client->quote(us("AAPL"));
+  REQUIRE(quote);
+  CHECK(quote.value().last_price_ == atl::Decimal64::parse("101.5"));
+  CHECK(!quote.value().volume_);
+  CHECK(!client->quote(us("AAPL")));
+  CHECK(script->sent_[0].target_ == "/quote?code=XAAPL");
+}
+
+TEST_CASE("a row pick takes its first row and no row is not listed", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(200, R"({"result":[{"ticker":"MSFT","name":"M"},{"ticker":"AAPL","name":"Apple"},{"ticker":"AAPL"}]})");
+  script->add(200, R"({"result":[{"ticker":"MSFT","name":"M"}]})");
+  const auto listed = client->instrument(us("AAPL"));
+  REQUIRE(listed);
+  CHECK(listed.value().name_ == "Apple");
+  const auto missing = client->instrument(us("AAPL"));
+  REQUIRE(!missing);
+  CHECK(missing.error().broker_code_ == "instrument_not_listed");
+  CHECK(missing.error().reached_broker_);
+}
+
+TEST_CASE("a currency pick takes the last row and no row reads zero", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(
+    200, R"({"balances":[{"asset":"USD","free":"1"},{"asset":"EUR","free":"7"},{"asset":"USD","free":"2.5"}]})"
+  );
+  script->add(200, R"({"balances":[{"asset":"EUR","free":"7"}]})");
+  const auto some = client->buying_power(atl::Currency("USD"));
+  const auto none = client->buying_power(atl::Currency("USD"));
+  REQUIRE(some);
+  REQUIRE(none);
+  CHECK(some.value().cash_.amount_ == atl::Decimal64::parse("2.5"));
+  CHECK(none.value().cash_.amount_ == atl::Decimal64());
+}
+
+TEST_CASE("a symbol form adds text and fields of one word add up", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(200, R"({"rows":[{"asset":"BTC","free":"1.5","locked":"2"}]})");
+  const auto held = client->holdings();
+  REQUIRE(held);
+  REQUIRE(held.value().positions_.size() == 1);
+  const auto& position = held.value().positions_[0];
+  CHECK(position.instrument_.symbol_ == "KRW-BTC");
+  CHECK(position.quantity_ == atl::Decimal64::parse("3.5"));
+  CHECK(position.sellable_quantity_ == atl::Decimal64::parse("1.5"));
+}
+
+TEST_CASE("a pair code carries the time in force and an omitted word sends no field", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(200, R"({"id":"1"})");
+  script->add(200, R"({"id":"2"})");
+  REQUIRE(client->place(buy()));
+  REQUIRE(client->place(
+    order("AAPL", atl::OrderSide::BUY, atl::OrderType::LIMIT, "10", "101.5", atl::TimeInForce::IMMEDIATE_OR_CANCEL)
+  ));
+  const auto kill = client->place(
+    order("AAPL", atl::OrderSide::BUY, atl::OrderType::LIMIT, "10", "101.5", atl::TimeInForce::FILL_OR_KILL)
+  );
+  CHECK(outcome(kill) == SendOutcome::REFUSED_LOCALLY);
+  REQUIRE(script->sent_.size() == 2);
+  CHECK(script->sent_[0].body_ == R"({"code":"AAPL","side":"B","ord":"00","qty":"10","price":"101.5"})");
+  CHECK(script->sent_[1].body_ == R"({"code":"AAPL","side":"B","ord":"11","tif":"IOC","qty":"10","price":"101.5"})");
+}
+
+TEST_CASE("a label holds its code and a shared code reads unknown", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(
+    200,
+    R"({"rows":[{"id":"1","code":"AAPL","lbl":"+BUY","ord":"11","tif":"X","qty":"1","at":1772409600000},)"
+    R"({"id":"2","code":"AAPL","lbl":"SELL now","ord":"01","tif":"G","qty":"1","at":1772413200000}]})"
+  );
+  script->add(200, R"({"rows":[]})");
+  const auto history = client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2});
+  REQUIRE(history);
+  REQUIRE(history.value().orders_.size() == 2);
+  const auto& first = history.value().orders_[0];
+  const auto& second = history.value().orders_[1];
+  CHECK(first.side_ == atl::OrderSide::BUY);
+  CHECK(first.type_ == atl::OrderType::LIMIT);
+  CHECK(first.time_in_force_ == atl::TimeInForce::IMMEDIATE_OR_CANCEL);
+  CHECK(second.side_ == atl::OrderSide::SELL);
+  CHECK(second.type_ == atl::OrderType::MARKET);
+  CHECK(second.time_in_force_ == atl::TimeInForce::UNKNOWN);
+  CHECK(script->sent_[1].target_ == "/history?from=20260302&to=20260302&until=1772413200000");
 }

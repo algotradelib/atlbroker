@@ -12,7 +12,7 @@ pub use calls::{Body, Call, Case, Field, Method, PathPiece, Varied};
 pub use hosts::{Host, LoginField, Market, OptType, OptionDecl, minutes};
 pub use listings::{Flag, PageRequest, Paging};
 pub use outcomes::{Ack, Cond, Envelope, Lit, Pred, Refusal};
-pub use tables::{Mapped, Table, Word};
+pub use tables::{Form, Mapped, Table, Word};
 pub use template::{Absent, Format, Name, Piece, Placeholder, Template};
 
 use crate::diag::{Code, Diag, Span};

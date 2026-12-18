@@ -2,7 +2,8 @@
 
 use super::{Out, lit};
 use crate::spec::{
-    Absent, Body, Call, Cond, Field, Format, Lit, Method, Name, Op, PathPiece, Piece, Pred, Spec, Template, Varied,
+    Absent, Body, Call, Cond, Field, Form, Format, Lit, Method, Name, Op, PathPiece, Piece, Pred, Spec, Template,
+    Varied,
 };
 
 pub(super) fn spec(o: &mut Out, spec: &Spec) {
@@ -66,15 +67,21 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
     let separators: Vec<String> = spec.reference.separators.iter().map(|p| lit(p)).collect();
     o.line(&format!("s.separators_ = {{{}}};", separators.join(", ")));
     for t in &spec.values {
-        let codes: Vec<String> = t
-            .entries
-            .iter()
-            .map(|(code, word, _)| format!("{{{}, {}}}", lit(code), lit(word)))
-            .collect();
-        o.line(&format!(
-            "s.tables_.push_back({{{}, {{{}}}}});",
-            lit(&t.field),
+        let pairs = |list: &[(String, String, crate::diag::Span)]| {
+            let codes: Vec<String> = list
+                .iter()
+                .map(|(code, word, _)| format!("{{{}, {}}}", lit(code), lit(word)))
+                .collect();
             codes.join(", ")
+        };
+        let omit: Vec<String> = t.omit.iter().map(|(w, _)| lit(w)).collect();
+        o.line(&format!(
+            "s.tables_.push_back({{{}, {{{}}}, {{{}}}, {{{}}}, {}}});",
+            lit(&t.field),
+            pairs(&t.entries),
+            pairs(&t.read_only),
+            omit.join(", "),
+            t.contains
         ));
     }
     if let Some(token) = &spec.token {
@@ -157,7 +164,13 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     }
     for m in &c.response {
         let path: Vec<&str> = m.path.split('.').skip(rows.len()).collect();
-        let (format, pattern) = format(m.format.as_ref());
+        let (format, pattern) = match &m.form {
+            None => format(m.format.as_ref()),
+            Some(Form::Unsigned) => ("UNSIGNED", String::new()),
+            Some(Form::UnlessZero) => ("UNLESS_ZERO", String::new()),
+            Some(Form::Add(p)) => ("ADD", p.clone()),
+            Some(Form::Strip(p)) => ("STRIP", p.clone()),
+        };
         o.line(&format!(
             "{at}.response_.push_back({{{}, {}, {}, engine::Format::{format}, {}}});",
             lit(m.word),
@@ -207,6 +220,14 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     }
     if let Some(ok) = &c.ok {
         o.line(&format!("{at}.ok_ = {};", pred(spec, ok)));
+    }
+    if let Some(no_match) = &c.no_match {
+        let no_match = match no_match.as_str() {
+            "not_listed" => "NOT_LISTED",
+            "zero" => "ZERO",
+            _ => "FAIL",
+        };
+        o.line(&format!("{at}.no_match_ = engine::NoMatch::{no_match};"));
     }
     if c.whole_holding {
         o.line(&format!("{at}.whole_holding_ = true;"));

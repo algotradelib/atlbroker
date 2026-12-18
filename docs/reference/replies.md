@@ -26,6 +26,13 @@ A success is a 2xx reply whatever `ok` says; `ok` says which 2xx replies.
 An order call's success also needs a reply that reads as JSON: any other 2xx leaves the outcome unknown.
 `unauthorized` is read on reads only: after an order is sent, a refused token is no refusal of the order.
 
+## Paths
+
+A step of a path may be an array's index, `result.0`, or a row pick, `balances[asset={currency}]`: the row of the array whose field has that text.
+A pick's value is literal, or `{symbol}`, or `{currency}` in buying power; where rows may repeat, `first` or `last` before the field takes that one, and without it two rows fail the read.
+An index past the end is absent; a call says with `no_match` what a pick without a row reads as.
+A carry's `last.FIELD` sends back the field of the page's last row.
+
 ## Conditions
 
 A table of fields and the values each must have, every one of them:
@@ -55,7 +62,11 @@ response.output = { stck_prpr = "price", stck_cntg_hour = "time HHmmss" }
 
 A table under a field holds the fields of an object, or of each row when the field is an array; dotted keys reach further.
 A word that is a date or a time is followed by its [format](calls.md#formats).
-A word whose path goes through a value that is not an object, such as a list where the spec reads an object, fails the read.
+A word whose path goes through a value that is not an object, such as a list where the spec reads an object, fails the read; see [Paths](#paths) for lists.
+A field may be read as a list of words, and a number word read from several fields is their sum: `free = ["sellable", "quantity"], locked = "quantity"`.
+A number word may be followed by `unsigned`, which drops its sign, or `unless 0`, which reads a zero as absent.
+`symbol` may be followed by a form: `KRW-{}` adds text around the reply's, and `from A{}` takes it away where it is there and drops everything from a `_`.
+A `symbol` read by quote, bars or instrument is the asked symbol, or the read fails.
 A number is read exactly as written, with its exponent if it has one, and never through binary floating point.
 
 | Section | Words (required in bold) |

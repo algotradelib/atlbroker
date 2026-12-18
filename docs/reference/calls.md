@@ -35,6 +35,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `refused` | place and cancel: the replies that prove a refusal |
 | `paging` | bars, holdings and the two listings: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
+| `no_match` | quote, instrument and buying power: what a [row pick](replies.md#paths) with no row reads as: `fail`, `not_listed` (instrument, reached and refused as `instrument_not_listed`) or `zero` (buying power, zero in the asked currency); required with a pick |
 | `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished |
 
 A `json` body is an object of strings, in the order of `request`; a `query` or `form` body is percent-encoded.
@@ -134,3 +135,17 @@ Two fields may send the same value in codes of their own, such as a path segment
 | `{venue}` | `KRX`, `NXT`, `COMBINED`, `unspecified` |
 
 The profile places limit and market orders in the regular session; a table may hold more words for reading replies.
+
+```toml
+[values]
+timeInForce = { GTC = ["day", "gtc"], IOC = "ioc", FOK = { read = "fok" } }
+time_in_force = { ioc = "ioc", fok = "fok", omit = ["day", "gtc"] }
+ORD_DVSN = { "00" = "limit day", "11" = "limit ioc", "01" = "market day" }
+io_tp_nm = { contains = { "매수" = "buy", "매도" = "sell" } }
+```
+
+A code with a list of words is sent for each of them, and read as none, since the reply does not say which.
+`{ read = "word" }` is a code read and never sent.
+`omit` lists words that leave the field out.
+A pair word such as `limit ioc` holds an order type and a time in force: the field sends `{order_type}`, and a placement takes only the pairs the table holds; a reply reads the pair as either word.
+`contains` reads a reply's text as the code it holds, such as `+매수정정` as `매수`.

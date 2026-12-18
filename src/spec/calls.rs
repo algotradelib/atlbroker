@@ -90,6 +90,8 @@ pub struct Call {
     pub incomplete: Option<String>,
     /// Holdings: `sellable = "whole holding"`.
     pub whole_holding: bool,
+    /// What a row pick with no row reads as: `fail`, `not_listed` or `zero`.
+    pub no_match: Option<String>,
 }
 
 impl Call {
@@ -122,6 +124,9 @@ impl Reader<'_> {
         if op == Some(Op::Holdings) {
             known.push("sellable");
         }
+        if matches!(op, Some(Op::Quote | Op::Instrument | Op::BuyingPower)) {
+            known.push("no_match");
+        }
         let mut call = Call {
             op,
             section: section.clone(),
@@ -139,6 +144,7 @@ impl Reader<'_> {
             refused: vec![],
             incomplete: None,
             whole_holding: false,
+            no_match: None,
         };
         let Some(entries) = self.table(&entry.value, &entry.key, &known) else {
             return call;
@@ -238,6 +244,23 @@ impl Reader<'_> {
                 }
                 "response" => call.response = self.mapping(&e.value, &format!("{}.response", entry.key), op),
                 "paging" => call.paging = self.str_of(&e.value, &what).map(|p| (p.to_string(), e.value.span)),
+                "no_match" => {
+                    let allowed: &[&str] = match op {
+                        Some(Op::Instrument) => &["fail", "not_listed"],
+                        Some(Op::BuyingPower) => &["fail", "zero"],
+                        _ => &["fail"],
+                    };
+                    match self.str_of(&e.value, &what) {
+                        Some(v) if allowed.contains(&v) => call.no_match = Some(v.to_string()),
+                        Some(v) => self.error(
+                            Code::UnknownValue,
+                            format!("{section}'s `no_match` is {}, not `{v}`", allowed.join(" or ")),
+                            e.value.span,
+                            "here",
+                        ),
+                        None => {}
+                    }
+                }
                 "sellable" => match self.str_of(&e.value, &what) {
                     Some("whole holding") => call.whole_holding = true,
                     Some(other) => self.error(
@@ -262,6 +285,14 @@ impl Reader<'_> {
                 }
                 _ => {}
             }
+        }
+        if call.no_match.is_none() && call.response.iter().any(|m| m.path.contains('[')) {
+            self.error(
+                Code::MissingKey,
+                format!("{section} picks a row: say with `no_match` what a reply without it reads as"),
+                entry.key_span,
+                "this call",
+            );
         }
         if body.is_some_and(|b| b != Body::Query) && call.method == Method::Get {
             let at = entries

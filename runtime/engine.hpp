@@ -60,6 +60,10 @@ enum class Format {
   RFC3339,
   EPOCH_S,
   EPOCH_MS,
+  UNSIGNED,
+  UNLESS_ZERO,
+  ADD,
+  STRIP,
 };
 
 /** @brief Literal text, or a placeholder. */
@@ -226,6 +230,13 @@ struct Paging {
   int max_pages_{100};
 };
 
+/** @brief What a call reads when a row pick finds no row. */
+enum class NoMatch {
+  FAIL,
+  NOT_LISTED,
+  ZERO,
+};
+
 struct Call {
   std::string name_;
   std::string host_{"rest"};
@@ -242,6 +253,7 @@ struct Call {
   std::string incomplete_;
   /** @brief Holdings: `sellable` covers the whole holding. */
   bool whole_holding_{false};
+  NoMatch no_match_{NoMatch::FAIL};
 };
 
 /** @brief A host's URL, for an environment or all. */
@@ -253,7 +265,14 @@ struct Host {
 /** @brief A broker's codes for one field, and their words. */
 struct Table {
   std::string field_;
+  /** @brief Sent and read; a word sends its first code, and a code of several words reads as none. */
   std::vector<std::pair<std::string, std::string>> codes_;
+  /** @brief Read, never sent. */
+  std::vector<std::pair<std::string, std::string>> read_;
+  /** @brief Words that leave the field out. */
+  std::vector<std::string> omit_;
+  /** @brief A reply's text reads as the code it holds. */
+  bool contains_{false};
 };
 
 struct Spec {
@@ -324,6 +343,11 @@ struct Failure {
 [[noreturn]] inline void refuse(std::string code, std::string message) {
   throw Failure{atl::adapter::local_refusal(std::move(code), std::move(message))};
 }
+
+/** @brief A row pick that found no row, where the call reads that as zero. */
+struct Unmatched : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
 
 /** @brief An unknown outcome, or an unreadable reply. */
 inline atl::BrokerError unknown(std::string message, int status = 0) {
@@ -549,30 +573,78 @@ inline atl::Date local_date(std::chrono::system_clock::time_point at, std::chron
   return atl::date_from_epoch_days((millis >= 0 ? millis : millis - 86399999) / 86400000);
 }
 
-/** @brief Whether a path from a reply's root reaches a value, lacks it, or leaves the body on the way. */
+/** @brief Whether a path from a reply's root reaches a value, lacks it, leaves the body, or picks no row. */
 enum class Found {
   ABSENT,
   VALUE,
   LEFT,
+  UNMATCHED,
 };
 
-/** @brief A field at a dotted path: through objects only. */
-inline Found find(const json::value* root, std::string_view path, const json::value*& out) {
+/** @brief The text a pick's `{name}` stands for. */
+using Lookup = std::function<std::optional<std::string>(std::string_view)>;
+
+inline std::optional<std::string> text_of(const json::value& value);
+
+/** @brief A field at a dotted path: object keys, array indexes, and `name[first|last field=value]` row picks. */
+inline Found find(const json::value* root, std::string_view path, const json::value*& out, const Lookup& lookup = {}) {
   out = nullptr;
   if (root == nullptr) {
     return Found::LEFT;
   }
   const json::value* at = root;
   while (!path.empty()) {
-    const auto dot = path.find('.');
-    if (!at->is_object()) {
-      return Found::LEFT;
+    const auto open = path.find('[');
+    auto dot = path.find('.');
+    if (open < dot) {
+      dot = path.find('.', path.find(']', open));
     }
-    at = at->as_object().if_contains(path.substr(0, dot));
-    if (at == nullptr) {
+    const auto step = path.substr(0, dot);
+    path = dot == std::string_view::npos ? std::string_view{} : path.substr(dot + 1);
+    const auto key = step.substr(0, step.find('['));
+    if (!key.empty() && at->is_array() && key.find_first_not_of("0123456789") == std::string_view::npos) {
+      const auto index = std::stoul(std::string(key));
+      if (index >= at->as_array().size()) {
+        return Found::ABSENT;
+      }
+      at = &at->as_array()[index];
+    } else if (!key.empty() && !at->is_object()) {
+      return Found::LEFT;
+    } else if (!key.empty() && (at = at->as_object().if_contains(key)) == nullptr) {
       return Found::ABSENT;
     }
-    path = dot == std::string_view::npos ? std::string_view{} : path.substr(dot + 1);
+    if (key.size() == step.size()) {
+      continue;
+    }
+    if (!at->is_array()) {
+      return Found::LEFT;
+    }
+    auto pick = step.substr(key.size() + 1, step.size() - key.size() - 2);
+    const bool first = pick.substr(0, 6) == "first ";
+    const bool last = pick.substr(0, 5) == "last ";
+    pick.remove_prefix(first ? 6 : last ? 5 : 0);
+    const auto equals = pick.find('=');
+    const auto name = pick.substr(0, equals);
+    auto wanted = std::optional<std::string>(pick.substr(equals + 1));
+    if (!wanted->empty() && wanted->front() == '{') {
+      wanted = lookup ? lookup(std::string_view(*wanted).substr(1, wanted->size() - 2)) : std::nullopt;
+    }
+    const json::value* chosen = nullptr;
+    int matches = 0;
+    for (const auto& row : at->as_array()) {
+      const auto* field = row.is_object() ? row.as_object().if_contains(name) : nullptr;
+      if (wanted && field != nullptr && text_of(*field) == wanted && (chosen == nullptr || last)) {
+        chosen = &row;
+      }
+      matches += wanted && field != nullptr && text_of(*field) == wanted ? 1 : 0;
+    }
+    if (chosen == nullptr) {
+      return Found::UNMATCHED;
+    }
+    if (matches > 1 && !first && !last) {
+      return Found::LEFT;
+    }
+    at = chosen;
   }
   out = at;
   return Found::VALUE;
@@ -668,7 +740,7 @@ inline std::optional<std::string> text_of(const json::value& value) {
 }
 
 /** @brief A number: a JSON number, or a string with spaces and leading zeros. @throws std::runtime_error. */
-inline std::optional<atl::Decimal64> number_of(const json::value& value) {
+inline std::optional<atl::Decimal64> number_of(const json::value& value, bool unsigned_ = false) {
   if (value.is_null()) {
     return std::nullopt;
   }
@@ -687,7 +759,7 @@ inline std::optional<atl::Decimal64> number_of(const json::value& value) {
   written = written.substr(first, written.find_last_not_of(' ') - first + 1);
   std::string sign;
   if (written.front() == '-' || written.front() == '+') {
-    sign = written.front() == '-' ? "-" : "";
+    sign = written.front() == '-' && !unsigned_ ? "-" : "";
     written.erase(0, 1);
   }
   while (written.size() > 1 && written[0] == '0' && written[1] != '.') {
@@ -863,8 +935,15 @@ inline std::string word_of(atl::TimeInForce lasts) {
   return "";
 }
 
+inline atl::TimeInForce lasting_of(std::string_view word);
+
+/** @brief An order type's word, or the type of a pair such as `limit ioc`. */
 inline atl::OrderType type_of(std::string_view word) {
   using Type = atl::OrderType;
+  const auto space = word.rfind(' ');
+  if (space != std::string_view::npos && lasting_of(word.substr(space + 1)) != atl::TimeInForce::UNKNOWN) {
+    word = word.substr(0, space);
+  }
   for (
     const auto type :
     {Type::LIMIT, Type::MARKET, Type::CONDITIONAL_LIMIT, Type::BEST_LIMIT, Type::PRIMARY_LIMIT, Type::MID_PRICE,
@@ -877,8 +956,10 @@ inline atl::OrderType type_of(std::string_view word) {
   return Type::UNKNOWN;
 }
 
+/** @brief A time in force's word, or the time in force of a pair such as `limit ioc`. */
 inline atl::TimeInForce lasting_of(std::string_view word) {
   using Lasts = atl::TimeInForce;
+  word = word.substr(word.rfind(' ') == std::string_view::npos ? 0 : word.rfind(' ') + 1);
   for (const auto lasts : {Lasts::DAY, Lasts::IMMEDIATE_OR_CANCEL, Lasts::FILL_OR_KILL, Lasts::GOOD_TILL_CANCELLED}) {
     if (word_of(lasts) == word) {
       return lasts;
@@ -964,6 +1045,7 @@ public:
       const auto& call = spec_->quote_;
       const auto http = read(call, values, {});
       const Reply reply(http);
+      same_symbol(call, reply.root(), id.symbol_);
       atl::QuoteSnapshot out;
       out.instrument_ = id;
       out.last_price_ = required(call, reply.root(), "price");
@@ -999,6 +1081,7 @@ public:
       const auto wanted = static_cast<std::size_t>(std::max(query.count_, 0));
       listing(spec_->bars_, values, [&](const json::value& row) {
         const auto& call = spec_->bars_;
+        same_symbol(call, &row, query.instrument_.symbol_);
         atl::Bar bar;
         const auto at = when(call, &row);
         if (!at) {
@@ -1069,6 +1152,7 @@ public:
       const auto& call = spec_->instrument_;
       const auto http = read(call, values, {});
       const Reply reply(http);
+      same_symbol(call, reply.root(), id.symbol_);
       atl::Instrument out;
       out.id_ = id;
       out.name_ = text(call, reply.root(), "name").value_or(id.symbol_);
@@ -1097,8 +1181,15 @@ public:
       values.text_[Name::CURRENCY] = currency.str();
       const auto http = read(call, values, {});
       const Reply reply(http);
-      const auto in = stated ? required_text(call, reply.root(), "currency") : spec_->currency_;
-      return atl::BuyingPower{atl::Money{required(call, reply.root(), "cash"), atl::Currency(in)}, now_()};
+      try {
+        const auto in = stated ? required_text(call, reply.root(), "currency") : spec_->currency_;
+        return atl::BuyingPower{atl::Money{required(call, reply.root(), "cash"), atl::Currency(in)}, now_()};
+      } catch (const Unmatched&) {
+        if (call.no_match_ != NoMatch::ZERO) {
+          throw;
+        }
+        return atl::BuyingPower{atl::Money{atl::Decimal64(), currency}, now_()};
+      }
     });
   }
 
@@ -1222,22 +1313,25 @@ private:
             continue;
           }
           std::string word;
+          const auto* codes = table(field.name_);
           if (piece.name_ == Name::SIDE) {
             sided = true;
             word = side;
           } else if (piece.name_ == Name::ORDER_TYPE) {
             typed = true;
-            word = word_of(order.type_);
+            word = sent_word(codes, piece.name_, word_of(order.type_), values);
+            lasting = lasting || word != word_of(order.type_);
           } else if (piece.name_ == Name::TIME_IN_FORCE) {
             lasting = true;
             word = word_of(order.time_in_force_);
           } else {
             continue;
           }
-          if (const auto* codes = table(field.name_); codes != nullptr && !code_of(*codes, word)) {
+          const bool omitted = codes != nullptr && std::count(codes->omit_.begin(), codes->omit_.end(), word) > 0;
+          if (codes != nullptr && !omitted && !code_of(*codes, word)) {
             unsupported(word + " for " + side + " orders");
           }
-          if (!render(*sent, values, field.name_, true)) {
+          if (!omitted && !render(*sent, values, field.name_, true)) {
             unsupported(word + " for " + side + " orders here: `" + field.name_ + "` is left out");
           }
         }
@@ -1253,6 +1347,20 @@ private:
     if (!lasting && order.time_in_force_ != atl::TimeInForce::DAY) {
       unsupported(word_of(order.time_in_force_) + " orders: the spec sends no time in force");
     }
+  }
+
+  /** The word a value is sent as: an order type with its time in force where the table pairs them. */
+  static std::string sent_word(const Table* codes, Name name, const std::string& got, const Values& values) {
+    if (codes == nullptr || name != Name::ORDER_TYPE) {
+      return got;
+    }
+    const auto lasting = values.text_.find(Name::TIME_IN_FORCE);
+    for (const auto& [code, named] : codes->codes_) {
+      if (named.rfind(got + " ", 0) == 0 && lasting_of(named) != atl::TimeInForce::UNKNOWN) {
+        return got + " " + (lasting == values.text_.end() ? "" : lasting->second);
+      }
+    }
+    return got;
   }
 
   static std::optional<std::string> code_of(const Table& codes, const std::string& word) {
@@ -1311,6 +1419,10 @@ private:
         piece.name_ == Name::ADJUSTED;
       if (got && word) {
         if (const auto* codes = table(field)) {
+          got = sent_word(codes, piece.name_, *got, values);
+          if (std::count(codes->omit_.begin(), codes->omit_.end(), *got) > 0) {
+            return std::nullopt;
+          }
           auto code = code_of(*codes, *got);
           if (!code) {
             refuse("unmapped_value", "`" + field + "` has no code for `" + *got + "`");
@@ -1581,6 +1693,7 @@ private:
     }
     build(call, values, extra, true);
     ensure_token();
+    current_ = values;
     auto http = dispatch(build(call, values, extra), false);
     const Reply reply(http);
     if (!success(call, reply)) {
@@ -1593,6 +1706,7 @@ private:
   atl::network::HttpResponse write(const Call& call, const Values& values) {
     build(call, values, {}, true);
     ensure_token();
+    current_ = values;
     const auto request = build(call, values, {});
     auto http = dispatch(request, true);
     const Reply reply(http);
@@ -1633,7 +1747,7 @@ private:
       if (found == Found::ABSENT) {
         continue;
       }
-      if (found == Found::LEFT) {
+      if (found != Found::VALUE) {
         return false;
       }
       if (value->is_string() && !fraction(*value)) {
@@ -1653,6 +1767,12 @@ private:
     return true;
   }
 
+  void same_symbol(const Call& call, const json::value* root, const std::string& symbol) const {
+    if (const auto said = text(call, root, "symbol"); said && *said != symbol) {
+      throw std::runtime_error("the reply is for `" + *said + "`, not `" + symbol + "`");
+    }
+  }
+
   static const Word* find_word(const Call& call, std::string_view word) {
     for (const auto& one : call.response_) {
       if (one.word_ == word) {
@@ -1663,17 +1783,29 @@ private:
   }
 
   /** A word's field, or null where the reply lacks it. @throws std::runtime_error when its path leaves the reply. */
-  static const json::value* field(const Call& call, const json::value* root, std::string_view word) {
-    const auto* found = find_word(call, word);
+  const json::value* field(const Call& call, const json::value* root, const Word& word) const {
     const json::value* value = nullptr;
-    if (found != nullptr && find(root, found->path_, value) == Found::LEFT) {
-      throw std::runtime_error(std::string(word) + ": the reply is not what the spec reads");
+    const auto found = find(root, word.path_, value, [this](std::string_view name) -> std::optional<std::string> {
+      const auto known = current_.text_.find(name == "symbol" ? Name::SYMBOL : Name::CURRENCY);
+      return known == current_.text_.end() ? std::nullopt : std::optional<std::string>(known->second);
+    });
+    if (found == Found::LEFT) {
+      throw std::runtime_error(word.word_ + ": the reply is not what the spec reads");
+    }
+    if (found == Found::UNMATCHED && call.no_match_ == NoMatch::NOT_LISTED) {
+      auto error = atl::adapter::local_refusal("instrument_not_listed", spec_->name_ + " does not list it");
+      error.reached_broker_ = true;
+      throw Failure{std::move(error)};
+    }
+    if (found == Found::UNMATCHED) {
+      throw Unmatched(word.word_ + ": no row matches");
     }
     return value;
   }
 
-  static std::optional<std::string> text(const Call& call, const json::value* root, std::string_view word) {
-    const auto* value = field(call, root, word);
+  std::optional<std::string> text(const Call& call, const json::value* root, std::string_view word) const {
+    const auto* one = find_word(call, word);
+    const auto* value = one == nullptr ? nullptr : field(call, root, *one);
     if (value == nullptr || value->is_null()) {
       return std::nullopt;
     }
@@ -1681,10 +1813,28 @@ private:
     if (!written) {
       throw std::runtime_error(std::string(word) + " is not a text");
     }
+    const auto& pattern = one->pattern_;
+    const auto brace = pattern.find("{}");
+    if (one->format_ == Format::ADD) {
+      return pattern.substr(0, brace) + *written + pattern.substr(brace + 2);
+    }
+    if (one->format_ == Format::STRIP) {
+      const auto before = pattern.substr(0, brace);
+      const auto after = pattern.substr(brace + 2);
+      if (written->rfind(before, 0) == 0) {
+        written->erase(0, before.size());
+      }
+      if (
+        written->size() >= after.size() && written->compare(written->size() - after.size(), after.size(), after) == 0
+      ) {
+        written->erase(written->size() - after.size());
+      }
+      written->erase(std::min(written->find('_'), written->size()));
+    }
     return written;
   }
 
-  static std::string required_text(const Call& call, const json::value* root, std::string_view word) {
+  std::string required_text(const Call& call, const json::value* root, std::string_view word) const {
     auto written = text(call, root, word);
     if (!written || written->empty()) {
       throw std::runtime_error(std::string(word) + " is missing");
@@ -1692,12 +1842,24 @@ private:
     return std::move(*written);
   }
 
-  static std::optional<atl::Decimal64> number(const Call& call, const json::value* root, std::string_view word) {
-    const auto* value = field(call, root, word);
-    return value == nullptr ? std::nullopt : number_of(*value);
+  /** A number word, the sum of its fields where several are read as it. */
+  std::optional<atl::Decimal64> number(const Call& call, const json::value* root, std::string_view word) const {
+    std::optional<atl::Decimal64> sum;
+    for (const auto& one : call.response_) {
+      const auto* value = one.word_ == word ? field(call, root, one) : nullptr;
+      auto got = value == nullptr ? std::nullopt : number_of(*value, one.format_ == Format::UNSIGNED);
+      if (got && one.format_ == Format::UNLESS_ZERO && got->coefficient() == 0) {
+        got.reset();
+      }
+      if (got && sum && !(sum = atl::decimal_add(*sum, *got))) {
+        throw std::runtime_error(std::string(word) + " is out of range");
+      }
+      sum = sum ? sum : got;
+    }
+    return sum;
   }
 
-  static atl::Decimal64 required(const Call& call, const json::value* root, std::string_view word) {
+  atl::Decimal64 required(const Call& call, const json::value* root, std::string_view word) const {
     const auto got = number(call, root, word);
     if (!got) {
       throw std::runtime_error(std::string(word) + " is missing");
@@ -1794,12 +1956,16 @@ private:
       return std::nullopt;
     }
     if (const auto* codes = table(found->table_)) {
-      for (const auto& [code, named] : codes->codes_) {
-        if (code == *written) {
-          return named;
+      std::optional<std::string> named;
+      for (const auto* list : {&codes->codes_, &codes->read_}) {
+        for (const auto& [code, one] : *list) {
+          const bool holds = codes->contains_ ? written->find(code) != std::string::npos : code == *written;
+          if (holds) {
+            named = !named || *named == one ? one : std::string();
+          }
         }
       }
-      return std::string();
+      return named.value_or("");
     }
     return written;
   }
@@ -1880,18 +2046,22 @@ private:
       if (paging != nullptr && paging->full_page_ > 0 && items.size() >= paging->full_page_) {
         throw incomplete("a full page may have left rows out");
       }
+      bool enough = false;
       for (const auto& row : items) {
-        if (take(row)) {
-          return;
-        }
+        enough = take(row) || enough;
       }
-      if (paging == nullptr) {
+      if (enough || paging == nullptr) {
         return;
       }
       std::vector<std::pair<std::string, std::string>> next;
       bool cursor = !paging->carry_.empty();
       for (const auto& carry : paging->carry_) {
-        auto got = reply.text(carry.from_, true);
+        const json::value* last = nullptr;
+        const bool row = carry.from_.rfind("last.", 0) == 0;
+        if (row && !items.empty()) {
+          find(&items.back(), std::string_view(carry.from_).substr(5), last);
+        }
+        auto got = row ? (last == nullptr ? std::nullopt : text_of(*last)) : reply.text(carry.from_, true);
         if (got && !got->empty()) {
           next.emplace_back(carry.field_, std::move(*got));
         } else {
@@ -1943,6 +2113,8 @@ private:
   Clock now_;
   std::optional<std::string> token_;
   std::optional<std::chrono::system_clock::time_point> expires_;
+  /** @brief The values of the call last sent, which row picks read. */
+  Values current_;
 };
 
 } // namespace engine
