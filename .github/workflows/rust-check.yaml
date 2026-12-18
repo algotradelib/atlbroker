@@ -3,8 +3,28 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master, 'hotfix/*', 'release/*', develop]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rustfmt.toml'
+      - 'src/**'
+      - 'runtime/**'
+      - 'tests/**'
+      - 'docs/reference/**'
+      - 'examples/**'
+      - '.github/workflows/rust-check.yaml'
   pull_request:
     branches: [main, master, develop]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rustfmt.toml'
+      - 'src/**'
+      - 'runtime/**'
+      - 'tests/**'
+      - 'docs/reference/**'
+      - 'examples/**'
+      - '.github/workflows/rust-check.yaml'
 
 name: rust-check
 
