@@ -1,0 +1,574 @@
+// The generated client's rules, on tests/specs/sample.toml (`sample`) and an edited copy (`variant`), through the
+// library's `BlockingSession` and a scripted transport that records every request.
+
+#include <sample.hpp>
+#include <variant.hpp>
+
+#include <algotradelib/runner>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <deque>
+
+namespace {
+
+namespace atl = algotradelib;
+namespace http = boost::beast::http;
+using atl::runner::SendOutcome;
+
+using Header = std::pair<std::string, std::string>;
+
+atl::network::HttpResponse reply(int status, std::string body, std::vector<Header> headers = {}) {
+  atl::network::HttpResponse out;
+  out.result(static_cast<unsigned>(status));
+  for (const auto& [name, value] : headers) {
+    out.set(name, value);
+  }
+  out.body() = std::move(body);
+  return out;
+}
+
+// Replies in order, a throw for an empty one; token requests get `token_` and are kept apart.
+struct Script {
+  std::deque<std::optional<atl::network::HttpResponse>> replies_;
+  std::vector<sample::engine::Request> sent_;
+  int tokens_{0};
+  atl::network::HttpResponse token_ = reply(200, R"({"access_token":"T","expires_in":3600})");
+
+  template <class Request>
+  atl::network::HttpResponse answer(const Request& request) {
+    if (request.target_ == "/oauth/token") {
+      ++tokens_;
+      return token_;
+    }
+    sent_.push_back(
+      sample::engine::Request{request.origin_, request.method_, request.target_, request.body_, request.headers_}
+    );
+    REQUIRE(!replies_.empty());
+    auto next = std::move(replies_.front());
+    replies_.pop_front();
+    if (!next) {
+      throw std::runtime_error("connection reset");
+    }
+    return *next;
+  }
+
+  void add(int status, std::string body, std::vector<Header> headers = {}) {
+    replies_.emplace_back(reply(status, std::move(body), std::move(headers)));
+  }
+
+  void lose() {
+    replies_.emplace_back(std::nullopt);
+  }
+};
+
+std::chrono::system_clock::time_point noon() {
+  return std::chrono::system_clock::time_point{} + std::chrono::seconds(1772467200);
+}
+
+template <class Config>
+Config config() {
+  Config out;
+  out.env_ = "real";
+  out.login_.key_ = "K";
+  out.login_.secret_ = "S";
+  out.login_.account_number_ = "ACC";
+  out.options_.account_ = "A1";
+  return out;
+}
+
+// A client through the library's `BlockingSession`, as a run calls it.
+template <class Client>
+struct Broker {
+  atl::BlockingSession<Client> session_;
+
+  auto place(const atl::OrderRequest& order) {
+    return session_.place(order);
+  }
+
+  auto cancel(const std::string& reference) {
+    atl::OrderRef<typename atl::BrokerTraits<Client>::BrokerTag> ref;
+    ref.primary_ = reference;
+    atl::AmendInstruction all;
+    all.all_remaining_ = true;
+    return session_.cancel(ref, all);
+  }
+
+  auto quote(const atl::InstrumentId& id) {
+    return session_.quote(id);
+  }
+
+  auto holdings() {
+    return session_.holdings();
+  }
+
+  auto working_orders() {
+    return session_.working_orders();
+  }
+
+  auto order_history(const atl::Date& from, const atl::Date& to) {
+    atl::OrderHistoryQuery query;
+    query.from_ = from;
+    query.to_ = to;
+    return session_.order_history(query);
+  }
+};
+
+template <class Namespace>
+auto connect(const std::shared_ptr<Script>& script) {
+  using Client = typename Namespace::Client;
+  typename Namespace::Operations operations(
+    config<typename Namespace::Config>(),
+    [script](const typename Namespace::Request& request) {
+      return script->answer(request);
+    },
+    noon
+  );
+  return std::make_shared<Broker<Client>>(
+    Broker<Client>{atl::BlockingSession<Client>(std::make_shared<Client>(std::move(operations), noon), {})}
+  );
+}
+
+struct Sample {
+  using Client = sample::Client;
+  using Operations = sample::Operations;
+  using Config = sample::Config;
+  using Request = sample::engine::Request;
+};
+
+struct Variant {
+  using Client = variant::Client;
+  using Operations = variant::Operations;
+  using Config = variant::Config;
+  using Request = variant::engine::Request;
+};
+
+auto sample_client(const std::shared_ptr<Script>& script) {
+  return connect<Sample>(script);
+}
+
+auto variant_client(const std::shared_ptr<Script>& script) {
+  return connect<Variant>(script);
+}
+
+atl::OrderRequest order(
+  std::string symbol, atl::OrderSide side, atl::OrderType type, std::string quantity, std::optional<std::string> price,
+  atl::TimeInForce lasts = atl::TimeInForce::DAY
+) {
+  atl::OrderRequest out;
+  out.instrument_ = atl::InstrumentId{atl::Country::US, atl::Venue::UNSPECIFIED, std::move(symbol)};
+  out.side_ = side;
+  out.type_ = type;
+  out.time_in_force_ = lasts;
+  out.quantity_ = atl::Decimal64::parse(quantity);
+  if (price) {
+    out.price_ = atl::Decimal64::parse(*price);
+  }
+  return out;
+}
+
+atl::OrderRequest buy() {
+  return order("AAPL", atl::OrderSide::BUY, atl::OrderType::LIMIT, "10", "101.5");
+}
+
+const std::string placed = R"({"result":"0","data":{"ord_no":"0001","org_no":"B1"}})";
+const std::string too_late = R"({"result":"9","error":{"code":"E2001","message":"too late"},"data":)";
+
+std::string row(std::string ord_no, std::string code, std::string filled = "0") {
+  return R"({"ord_no":)" + ord_no + R"(,"org_no":"B1","code":")" + code +
+    R"(","side":"BUY","ord_type":"LMT","state":"OPEN","qty":"10","price":"101.5","filled":")" + filled + R"("})";
+}
+
+std::string page(const std::vector<std::string>& rows, std::string extra = "") {
+  std::string out = R"({"result":"0","data":{)" + extra + R"("rows":[)";
+  for (std::size_t index = 0; index < rows.size(); ++index) {
+    out += (index == 0 ? "" : ",") + rows[index];
+  }
+  return out + "]}}";
+}
+
+template <class Result>
+SendOutcome outcome(const Result& result) {
+  REQUIRE(!result);
+  return atl::runner::outcome_of(result.error());
+}
+
+std::vector<Header> without_auth(std::vector<Header> headers) {
+  headers.erase(headers.begin(), headers.begin() + 2);
+  return headers;
+}
+
+} // namespace
+
+TEST_CASE("exact requests for buy sell and cancel", "[orders]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, placed);
+  script->add(200, R"({"result":"0","data":{"ord_no":"0002","org_no":"B2"}})");
+  script->add(200, R"({"result":"0"})");
+  script->add(200, R"({"result":"0"})");
+  const auto bought = client->place(buy());
+  const auto sold = client->place(
+    order("MSFT", atl::OrderSide::SELL, atl::OrderType::LIMIT, "5", "99.25", atl::TimeInForce::IMMEDIATE_OR_CANCEL)
+  );
+  REQUIRE(bought);
+  REQUIRE(sold);
+  CHECK(bought.value().ack_.order_id_ == "B1:AAPL:0001");
+  CHECK(sold.value().ack_.order_id_ == "B2:MSFT:0002");
+  REQUIRE(client->cancel("B1:AAPL:0001"));
+  REQUIRE(client->cancel("B2:MSFT:0002"));
+  REQUIRE(script->sent_.size() == 4);
+  CHECK(script->tokens_ == 1);
+  const auto& buy_sent = script->sent_[0];
+  CHECK(buy_sent.origin_ == "https://api.sample.test");
+  CHECK(buy_sent.method_ == http::verb::post);
+  CHECK(buy_sent.target_ == "/v1/orders");
+  const std::vector<Header> buy_headers{
+    {"Authorization", "Bearer T"}, {"X-Account", "A1"}, {"tr_id", "TB01"}, {"Content-Type", "application/json"}
+  };
+  CHECK(buy_sent.headers_ == buy_headers);
+  CHECK(
+    buy_sent.body_ ==
+    R"({"account":"ACC","code":"AAPL","side":"BUY","ord_type":"LMT","tif":"DAY","qty":"10","price":"101.5","memo":""})"
+  );
+  const auto& sell_sent = script->sent_[1];
+  const std::vector<Header> sell_headers{{"tr_id", "TS01"}, {"Content-Type", "application/json"}};
+  CHECK(without_auth(sell_sent.headers_) == sell_headers);
+  CHECK(
+    sell_sent.body_ ==
+    R"({"account":"ACC","code":"MSFT","side":"SELL","ord_type":"LMT","tif":"IOC","qty":"5","price":"99.25","memo":""})"
+  );
+  for (std::size_t index : {2U, 3U}) {
+    CHECK(script->sent_[index].method_ == http::verb::delete_);
+    CHECK(script->sent_[index].body_.empty());
+    CHECK(without_auth(script->sent_[index].headers_).empty());
+  }
+  CHECK(script->sent_[2].target_ == "/v1/orders/0001?org_no=B1&code=AAPL&qty=0");
+  CHECK(script->sent_[3].target_ == "/v1/orders/0002?org_no=B2&code=MSFT&qty=0");
+}
+
+TEST_CASE("a path value with a reserved character is one segment", "[paths]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, R"({"result":"0","data":{"last":"412.5","vol":"100","at":"2026-03-02T14:59:00Z"}})");
+  const auto quote = client->quote(atl::InstrumentId{atl::Country::US, atl::Venue::UNSPECIFIED, "BRK/B"});
+  REQUIRE(quote);
+  CHECK(quote.value().last_price_ == atl::Decimal64::parse("412.5"));
+  REQUIRE(script->sent_.size() == 1);
+  CHECK(script->sent_[0].origin_ == "https://data.sample.test");
+  CHECK(script->sent_[0].target_ == "/v1/quote/BRK%2FB");
+}
+
+TEST_CASE("dot and empty path values are refused before dispatch", "[paths]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  for (const char* symbol : {".", "..", ""}) {
+    const auto quote = client->quote(atl::InstrumentId{atl::Country::US, atl::Venue::UNSPECIFIED, symbol});
+    REQUIRE(!quote);
+    CHECK(!quote.error().reached_broker_);
+  }
+  CHECK(script->sent_.empty());
+  CHECK(script->tokens_ == 0);
+}
+
+TEST_CASE("an explicit empty request value is sent beside an omitted one", "[paths]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, placed);
+  REQUIRE(client->place(order("AAPL", atl::OrderSide::BUY, atl::OrderType::MARKET, "3", std::nullopt)));
+  REQUIRE(script->sent_.size() == 1);
+  CHECK(
+    script->sent_[0].body_ ==
+    R"({"account":"ACC","code":"AAPL","side":"BUY","ord_type":"MKT","tif":"DAY","qty":"3","memo":""})"
+  );
+}
+
+TEST_CASE("a reply lost after the write is unknown and not sent again", "[order replies]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->lose();
+  const auto result = client->place(buy());
+  CHECK(outcome(result) == SendOutcome::INDETERMINATE);
+  CHECK(result.error().category_ == atl::ErrorCategory::TRANSPORT);
+  CHECK(script->sent_.size() == 1);
+}
+
+TEST_CASE("a success-shaped non-2xx order reply is unknown", "[order replies]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(409, placed);
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+}
+
+TEST_CASE("an unreadable unlisted order reply is unknown", "[order replies]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(400, "<html>bad request</html>");
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+}
+
+TEST_CASE("a listed status-only refusal is a refusal", "[order replies]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(403, "");
+  const auto result = client->place(buy());
+  CHECK(outcome(result) == SendOutcome::REJECTED);
+  CHECK(result.error().category_ == atl::ErrorCategory::INVALID_ARGUMENT);
+}
+
+TEST_CASE("a well-formed unlisted 4xx order reply is unknown", "[unlisted errors]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(400, R"({"result":"1","error":{"code":"E9999","message":"no"}})");
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+}
+
+TEST_CASE("an order reply matching the read path's auth is unknown", "[unlisted errors]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(401, R"({"result":"1","error":{"code":"AUTH","message":"expired"}})");
+  script->add(401, R"({"result":"1","error":{"code":"AUTH","message":"expired"}})");
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+  const auto holdings = client->holdings();
+  REQUIRE(!holdings);
+  CHECK(holdings.error().category_ == atl::ErrorCategory::AUTHENTICATION);
+}
+
+TEST_CASE("a listed order refusal is a refusal", "[unlisted errors]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(400, R"({"result":"1","error":{"code":"E1001","message":"declined"}})");
+  CHECK(outcome(client->place(buy())) == SendOutcome::REJECTED);
+}
+
+TEST_CASE("typed empty acknowledgements do not block a refusal", "[acknowledgements]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, placed);
+  REQUIRE(client->place(buy()));
+  for (const char* data : {R"({"qty":""})", R"({"qty":"000"})", R"({"qty":0})", R"({"qty":0.0})", R"({})"}) {
+    script->add(200, too_late + data + "}");
+    const auto result = client->cancel("B1:AAPL:0001");
+    CHECK(outcome(result) == SendOutcome::REJECTED);
+  }
+}
+
+TEST_CASE("a wrong-typed acknowledgement field blocks a refusal", "[acknowledgements]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, placed);
+  REQUIRE(client->place(buy()));
+  for (const char* data : {R"({"qty":true})", R"({"qty":null})", R"({"qty":[]})", R"({"qty":"5"})", R"({"qty":5})"}) {
+    script->add(200, too_late + data + "}");
+    CHECK(outcome(client->cancel("B1:AAPL:0001")) == SendOutcome::INDETERMINATE);
+  }
+}
+
+TEST_CASE("an acknowledgement path that leaves the reply fails closed", "[acknowledgements]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, placed);
+  REQUIRE(client->place(buy()));
+  for (const char* data : {R"("x")", R"([{"qty":0}])", "7"}) {
+    script->add(200, too_late + data + "}");
+    CHECK(outcome(client->cancel("B1:AAPL:0001")) == SendOutcome::INDETERMINATE);
+  }
+}
+
+TEST_CASE("missing rows make a listing incomplete", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, R"({"result":"0","data":{}})");
+  const auto listed = client->working_orders();
+  REQUIRE(!listed);
+  CHECK(listed.error().broker_code_ == "incomplete_listing");
+}
+
+TEST_CASE("a continuation without a cursor is incomplete", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, page({row("1", "AAPL")}), {{"cont-yn", "Y"}});
+  const auto listed = client->working_orders();
+  REQUIRE(!listed);
+  CHECK(listed.error().broker_code_ == "incomplete_listing");
+  CHECK(script->sent_.size() == 1);
+}
+
+TEST_CASE("an unrecognized page flag is incomplete", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, page({row("1", "AAPL")}), {{"cont-yn", "X"}, {"next-key", "K1"}});
+  const auto listed = client->working_orders();
+  REQUIRE(!listed);
+  CHECK(listed.error().broker_code_ == "incomplete_listing");
+}
+
+TEST_CASE("a terminal flag ends and a continuation flag goes on", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, page({row("1", "AAPL")}), {{"cont-yn", "Y"}, {"next-key", "K1"}});
+  script->add(200, page({row("2", "MSFT")}), {{"cont-yn", "N"}});
+  const auto listed = client->working_orders();
+  REQUIRE(listed);
+  CHECK(listed.value().orders_.size() == 2);
+  REQUIRE(script->sent_.size() == 2);
+  CHECK(without_auth(script->sent_[0].headers_).empty());
+  const std::vector<Header> next{{"cont-yn", "Y"}, {"next-key", "K1"}};
+  CHECK(without_auth(script->sent_[1].headers_) == next);
+  CHECK(script->sent_[1].target_ == "/v1/orders?account=ACC&state=open");
+}
+
+TEST_CASE("an absent flag ends only with absent last", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, page({row("1", "AAPL")}));
+  script->add(200, page({}));
+  const auto working = client->working_orders();
+  REQUIRE(working);
+  CHECK(working.value().orders_.size() == 1);
+  const auto history = client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2});
+  REQUIRE(!history);
+  CHECK(history.error().broker_code_ == "incomplete_listing");
+  CHECK(script->sent_[1].target_ == "/v1/orders/history?account=ACC&from=20260302&to=20260302");
+}
+
+TEST_CASE("the page cap with a next page offered is incomplete", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  for (const char* next : {"c1", "c2", "c3"}) {
+    script->add(200, page({}, std::string(R"("more":"Y","next":")") + next + R"(",)"));
+  }
+  const auto history = client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2});
+  REQUIRE(!history);
+  CHECK(history.error().broker_code_ == "incomplete_listing");
+  REQUIRE(script->sent_.size() == 3);
+  CHECK(script->sent_[2].target_ == "/v1/orders/history?account=ACC&from=20260302&to=20260302&cursor=c2");
+}
+
+TEST_CASE("a repeated cursor is incomplete", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, page({}, R"("more":"Y","next":"c1",)"));
+  script->add(200, page({}, R"("more":"Y","next":"c1",)"));
+  const auto history = client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2});
+  REQUIRE(!history);
+  CHECK(history.error().broker_code_ == "incomplete_listing");
+  CHECK(script->sent_.size() == 2);
+}
+
+TEST_CASE("a header-driven listing reads its continuation header through the lookup", "[listings]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, page({row("1", "AAPL")}), {{"Cont-YN", "Y"}, {"Next-Key", "K1"}});
+  script->add(200, page({row("2", "MSFT")}), {{"CONT-YN", "N"}});
+  const auto listed = client->working_orders();
+  REQUIRE(listed);
+  CHECK(listed.value().orders_.size() == 2);
+}
+
+TEST_CASE("an unmapped order type is refused before dispatch", "[before dispatch]") {
+  auto script = std::make_shared<Script>();
+  auto client = variant_client(script);
+  const auto result = client->place(order("AAPL", atl::OrderSide::BUY, atl::OrderType::MARKET, "1", std::nullopt));
+  CHECK(outcome(result) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(script->sent_.empty());
+  CHECK(script->tokens_ == 0);
+}
+
+TEST_CASE("an unmapped time in force is refused before dispatch", "[before dispatch]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  auto lasting = buy();
+  lasting.time_in_force_ = atl::TimeInForce::FILL_OR_KILL;
+  CHECK(outcome(client->place(lasting)) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(script->sent_.empty());
+  CHECK(script->tokens_ == 0);
+}
+
+TEST_CASE("an unmapped side is refused before dispatch", "[before dispatch]") {
+  auto script = std::make_shared<Script>();
+  auto client = variant_client(script);
+  const auto result = client->place(order("AAPL", atl::OrderSide::SELL, atl::OrderType::LIMIT, "1", "100"));
+  CHECK(outcome(result) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(script->sent_.empty());
+  CHECK(script->tokens_ == 0);
+}
+
+TEST_CASE("a token failure before an order is not sent", "[before dispatch]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->token_ = reply(500, "");
+  const auto result = client->place(buy());
+  CHECK(outcome(result) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(result.error().category_ == atl::ErrorCategory::AUTHENTICATION);
+  CHECK(script->tokens_ == 1);
+  CHECK(script->sent_.empty());
+}
+
+TEST_CASE("a cancel sends the whole remainder literal after a partial fill", "[cancel]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, placed);
+  script->add(200, page({row(R"("0001")", "AAPL", "4")}));
+  script->add(200, R"({"result":"0"})");
+  REQUIRE(client->place(buy()));
+  const auto listed = client->working_orders();
+  REQUIRE(listed);
+  REQUIRE(listed.value().orders_.size() == 1);
+  CHECK(listed.value().orders_[0].order_.execution_.filled_quantity_ == atl::Decimal64::parse("4"));
+  REQUIRE(client->cancel("B1:AAPL:0001"));
+  CHECK(script->sent_[2].target_ == "/v1/orders/0001?org_no=B1&code=AAPL&qty=0");
+}
+
+TEST_CASE("an incomplete operation returns an incomplete listing", "[incomplete]") {
+  auto script = std::make_shared<Script>();
+  auto client = variant_client(script);
+  const auto history = client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2});
+  REQUIRE(!history);
+  CHECK(history.error().broker_code_ == "incomplete_listing");
+  CHECK(script->sent_.empty());
+}
+
+TEST_CASE("a composed reference round trips", "[references]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, placed);
+  script->add(200, page({row(R"("0001")", "AAPL")}));
+  script->add(200, page({row(R"("0001")", "AAPL")}, R"("more":"N",)"));
+  script->add(200, R"({"result":"0"})");
+  const auto bought = client->place(buy());
+  REQUIRE(bought);
+  const auto& reference = bought.value().ack_.order_id_;
+  const auto working = client->working_orders();
+  const auto history = client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2});
+  REQUIRE(working);
+  REQUIRE(history);
+  REQUIRE(working.value().orders_.size() == 1);
+  REQUIRE(history.value().orders_.size() == 1);
+  CHECK(working.value().orders_[0].ref_.primary_ == reference);
+  CHECK(history.value().orders_[0].order_id_ == reference);
+  REQUIRE(client->cancel(reference));
+  CHECK(script->sent_[3].target_ == "/v1/orders/0001?org_no=B1&code=AAPL&qty=0");
+}
+
+TEST_CASE("one order id with two symbols gives two references", "[references]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, page({row("7", "AAPL"), row("7", "MSFT")}));
+  const auto listed = client->working_orders();
+  REQUIRE(listed);
+  REQUIRE(listed.value().orders_.size() == 2);
+  CHECK(listed.value().orders_[0].ref_.primary_ == "B1:AAPL:7");
+  CHECK(listed.value().orders_[1].ref_.primary_ == "B1:MSFT:7");
+}
+
+TEST_CASE("ids pass through as written", "[references]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  script->add(200, page({row(R"("000123")", "AAPL"), row(R"(" 45 ")", "AAPL")}));
+  const auto listed = client->working_orders();
+  REQUIRE(listed);
+  REQUIRE(listed.value().orders_.size() == 2);
+  CHECK(listed.value().orders_[0].ref_.primary_ == "B1:AAPL:000123");
+  CHECK(listed.value().orders_[1].ref_.primary_ == "B1:AAPL: 45 ");
+}
