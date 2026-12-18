@@ -792,7 +792,7 @@ TEST_CASE("a listed order's status comes from the first rule that holds", "[call
 
 TEST_CASE("a placement takes only the words its tables map and the fields it sends", "[calls]") {
   auto script = std::make_shared<Script>();
-  const auto refused = [](auto& client, const atl::OrderRequest& placed) {
+  const auto refused = [](const auto& client, const atl::OrderRequest& placed) {
     const auto result = client->place(placed);
     return !result && outcome(result) == SendOutcome::REFUSED_LOCALLY &&
       result.error().broker_code_ == "order_unsupported";
@@ -801,17 +801,24 @@ TEST_CASE("a placement takes only the words its tables map and the fields it sen
   auto kill = buy();
   kill.time_in_force_ = atl::TimeInForce::FILL_OR_KILL;
   CHECK(refused(sample, kill));
-  auto variant = variant_client(script);
+  auto noted = account<variant::Config>();
+  noted.options_.memo_ = "m";
+  auto variant = connect<variant::Operations>(script, noted);
   CHECK(refused(variant, order("AAPL", atl::OrderSide::BUY, atl::OrderType::MARKET, "1", std::nullopt)));
   CHECK(refused(variant, order("AAPL", atl::OrderSide::SELL, atl::OrderType::LIMIT, "1", "100")));
-  auto lasting = buy();
-  lasting.time_in_force_ = atl::TimeInForce::IMMEDIATE_OR_CANCEL;
-  CHECK(refused(variant, lasting));
-  auto sideless = connect<sideless::Operations>(script, account<sideless::Config>());
-  CHECK(refused(sideless, buy()));
+  CHECK(refused(variant_client(script), buy()));
+  auto sided = account<sideless::Config>();
+  CHECK(refused(connect<sideless::Operations>(script, sided), buy()));
   static_assert(!atl::BrokerCaps<atl::adapter::BasicBroker<sideless::Operations>>::has_buying_power);
   CHECK(script->sent_.empty());
   CHECK(script->tokens_.empty());
+  script->add(200, placed);
+  script->add(200, placed);
+  REQUIRE(variant->place(buy()));
+  sided.options_.memo_ = "m";
+  REQUIRE(connect<sideless::Operations>(script, sided)->place(buy()));
+  CHECK(script->sent_[0].body_.find(R"("tif":"DAYm")") != std::string::npos);
+  CHECK(without_auth(script->sent_[1].headers_)[0] == Header{"tr_id", "TB01m"});
 }
 
 TEST_CASE("an order's numbers venue and login are checked before sending", "[calls]") {
