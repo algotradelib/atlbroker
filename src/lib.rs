@@ -1,6 +1,7 @@
-//! atlbroker: a broker's API spec in TOML, checked, for a C++ broker header for algotradelib.
+//! atlbroker: a broker's API spec in TOML, checked, and the C++ broker header for algotradelib it gives.
 
 pub mod diag;
+pub mod emit;
 pub mod info;
 pub mod reference;
 pub mod spec;

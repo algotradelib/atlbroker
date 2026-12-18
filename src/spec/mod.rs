@@ -9,7 +9,7 @@ mod tables;
 mod template;
 
 pub use calls::{Body, Call, Case, Field, Method, PathPiece, Varied};
-pub use hosts::{Host, LoginField, Market, OptType, OptionDecl};
+pub use hosts::{Host, LoginField, Market, OptType, OptionDecl, minutes};
 pub use listings::{Flag, PageRequest, Paging};
 pub use outcomes::{Ack, Cond, Envelope, Lit, Pred, Refusal};
 pub use tables::{Mapped, Table, Word};
@@ -447,7 +447,7 @@ impl Reader<'_> {
 }
 
 /// The keywords and alternative tokens of C++, up to C++26, which no namespace is named.
-const CPP_KEYWORDS: &[&str] = &[
+pub(crate) const CPP_KEYWORDS: &[&str] = &[
     "alignas",
     "alignof",
     "and",

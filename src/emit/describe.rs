@@ -1,0 +1,370 @@
+//! The spec as the engine reads it: `described()`, a C++ function that builds an `engine::Spec`.
+
+use super::{Out, lit};
+use crate::spec::{
+    Absent, Body, Call, Cond, Field, Format, Lit, Method, Name, Op, PathPiece, Piece, Pred, Spec, Template, Varied,
+};
+
+pub(super) fn spec(o: &mut Out, spec: &Spec) {
+    o.line("/** @brief The spec, as the engine reads it. */");
+    o.open("inline const engine::Spec& described() {");
+    o.open("static const engine::Spec spec = [] {");
+    o.line("engine::Spec s;");
+    o.line(&format!("s.name_ = {};", lit(&spec.name)));
+    let m = &spec.market;
+    o.line(&format!("s.country_ = atl::Country::{};", m.country));
+    let venue = if m.venue == "unspecified" {
+        "UNSPECIFIED"
+    } else {
+        &m.venue
+    };
+    o.line(&format!("s.venue_ = atl::Venue::{venue};"));
+    o.line(&format!("s.currency_ = {};", lit(&m.currency)));
+    let offset = crate::spec::minutes(&m.utc_offset, true).unwrap_or(0);
+    o.line(&format!("s.utc_offset_ = std::chrono::minutes({offset});"));
+    let intervals: Vec<String> = m
+        .intervals
+        .iter()
+        .map(|i| format!("atl::BarInterval::{}", interval(i)))
+        .collect();
+    o.line(&format!("s.intervals_ = {{{}}};", intervals.join(", ")));
+    let envs: Vec<String> = spec.environments.iter().map(|e| lit(e)).collect();
+    o.line(&format!("s.environments_ = {{{}}};", envs.join(", ")));
+    for h in &spec.hosts {
+        let urls: Vec<String> = h
+            .urls
+            .iter()
+            .map(|(env, url)| format!("{{{}, \"\", {}}}", lit(env.unwrap_or("")), lit(url)))
+            .collect();
+        o.line(&format!(
+            "s.hosts_.push_back({{{}, {{{}}}}});",
+            lit(&h.name),
+            urls.join(", ")
+        ));
+    }
+    for f in &spec.headers {
+        o.line(&format!("s.headers_.push_back({});", field(f)));
+    }
+    let e = &spec.envelope;
+    if let Some(ok) = &e.ok {
+        o.line(&format!("s.ok_ = {};", pred(spec, ok)));
+    }
+    if let Some((path, _)) = &e.code {
+        o.line(&format!("s.code_ = {};", lit(path)));
+    }
+    if let Some((path, _)) = &e.message {
+        o.line(&format!("s.message_ = {};", lit(path)));
+    }
+    for p in &e.unauthorized {
+        o.line(&format!("s.unauthorized_.push_back({});", pred(spec, p)));
+    }
+    for p in &e.rate_limited {
+        o.line(&format!("s.rate_limited_.push_back({});", pred(spec, p)));
+    }
+    let parts: Vec<String> = spec.reference.parts.iter().map(|p| lit(p)).collect();
+    o.line(&format!("s.parts_ = {{{}}};", parts.join(", ")));
+    let separators: Vec<String> = spec.reference.separators.iter().map(|p| lit(p)).collect();
+    o.line(&format!("s.separators_ = {{{}}};", separators.join(", ")));
+    for t in &spec.values {
+        let codes: Vec<String> = t
+            .entries
+            .iter()
+            .map(|(code, word, _)| format!("{{{}, {}}}", lit(code), lit(word)))
+            .collect();
+        o.line(&format!(
+            "s.tables_.push_back({{{}, {{{}}}}});",
+            lit(&t.field),
+            codes.join(", ")
+        ));
+    }
+    if let Some(token) = &spec.token {
+        o.line("s.token_.emplace();");
+        call(o, spec, token, "(*s.token_)");
+    }
+    for c in &spec.calls {
+        let op = c.op.expect("an operation");
+        if op == Op::BuyingPower {
+            o.line("s.buying_power_.emplace();");
+            call(o, spec, c, "(*s.buying_power_)");
+        } else {
+            call(o, spec, c, &format!("s.{}_", op.name()));
+        }
+    }
+    o.line("return s;");
+    o.close("}();");
+    o.line("return spec;");
+    o.close("}");
+    o.line("");
+}
+
+fn interval(word: &str) -> &'static str {
+    match word {
+        "1m" => "ONE_MINUTE",
+        "3m" => "THREE_MINUTES",
+        "5m" => "FIVE_MINUTES",
+        "10m" => "TEN_MINUTES",
+        "15m" => "FIFTEEN_MINUTES",
+        "30m" => "THIRTY_MINUTES",
+        "1h" => "ONE_HOUR",
+        "4h" => "FOUR_HOURS",
+        _ => "ONE_DAY",
+    }
+}
+
+fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
+    o.line(&format!("{at}.name_ = {};", lit(c.name())));
+    if let Some(why) = &c.incomplete {
+        o.line(&format!("{at}.incomplete_ = {};", lit(why)));
+        return;
+    }
+    if let Some((host, _)) = &c.host {
+        o.line(&format!("{at}.host_ = {};", lit(host)));
+    }
+    let method = match c.method {
+        Method::Get => "get",
+        Method::Post => "post",
+        Method::Put => "put",
+        Method::Patch => "patch",
+        Method::Delete => "delete_",
+    };
+    o.line(&format!("{at}.method_ = engine::http::verb::{method};"));
+    let paths = varied(&c.path, |pieces| {
+        let segments: Vec<String> = pieces
+            .iter()
+            .map(|p| match p {
+                PathPiece::Lit(text) => format!("{{false, {}}}", lit(text)),
+                PathPiece::Field(name, _) => format!("{{true, {}}}", lit(name)),
+            })
+            .collect();
+        format!("{{{}}}", segments.join(", "))
+    });
+    o.line(&format!("{at}.path_ = {paths};"));
+    for f in &c.headers {
+        o.line(&format!("{at}.headers_.push_back({});", field(f)));
+    }
+    for f in &c.request {
+        o.line(&format!("{at}.request_.push_back({});", field(f)));
+    }
+    let body = match c.body {
+        Body::Query => "QUERY",
+        Body::Json => "JSON",
+        Body::Form => "FORM",
+    };
+    o.line(&format!("{at}.body_ = engine::Body::{body};"));
+    let rows = if c.op.is_some_and(Op::pages) { rows(c) } else { vec![] };
+    if !rows.is_empty() {
+        o.line(&format!("{at}.rows_ = {};", lit(&rows.join("."))));
+    }
+    for m in &c.response {
+        let path: Vec<&str> = m.path.split('.').skip(rows.len()).collect();
+        let (format, pattern) = format(m.format.as_ref());
+        o.line(&format!(
+            "{at}.response_.push_back({{{}, {}, {}, engine::Format::{format}, {}}});",
+            lit(m.word),
+            lit(&path.join(".")),
+            lit(&m.key),
+            lit(&pattern)
+        ));
+    }
+    if let Some((name, _)) = &c.paging
+        && let Some(p) = spec.paging.iter().find(|p| &p.name == name)
+    {
+        o.line(&format!("{at}.paging_.emplace();"));
+        for r in &p.request {
+            let first = r.first.as_deref().map_or("std::nullopt".to_string(), lit);
+            o.line(&format!(
+                "{at}.paging_->request_.push_back({{{}, {first}, {}}});",
+                lit(&r.field),
+                lit(&r.next)
+            ));
+        }
+        for (key, flag) in [("more_", &p.more), ("last_", &p.last)] {
+            if let Some(flag) = flag {
+                let values: Vec<String> = flag.values.iter().map(|v| lit(v)).collect();
+                o.line(&format!(
+                    "{at}.paging_->{key} = engine::Flag{{{}, {{{}}}}};",
+                    lit(&flag.path),
+                    values.join(", ")
+                ));
+            }
+        }
+        if p.absent_last {
+            o.line(&format!("{at}.paging_->absent_last_ = true;"));
+        }
+        for (field, from, _) in &p.carry {
+            o.line(&format!(
+                "{at}.paging_->carry_.push_back({{{}, {}}});",
+                lit(field),
+                lit(from)
+            ));
+        }
+        if let Some(n) = p.full_page {
+            o.line(&format!("{at}.paging_->full_page_ = {n};"));
+        }
+        if let Some(n) = p.max_pages {
+            o.line(&format!("{at}.paging_->max_pages_ = {n};"));
+        }
+    }
+    if let Some(ok) = &c.ok {
+        o.line(&format!("{at}.ok_ = {};", pred(spec, ok)));
+    }
+    for r in &c.refused {
+        let acks: Vec<String> = r
+            .acknowledgement
+            .iter()
+            .map(|a| format!("{{{}, {}}}", lit(&a.path), a.zero))
+            .collect();
+        o.line(&format!(
+            "{at}.refused_.push_back({{{}, {}, {{{}}}}});",
+            lit(&r.name),
+            pred(spec, &r.pred),
+            acks.join(", ")
+        ));
+    }
+}
+
+/// The path of a listing's rows: what every word's path starts with, its last part aside.
+fn rows(c: &Call) -> Vec<&str> {
+    let mut common: Option<Vec<&str>> = None;
+    for m in &c.response {
+        let mut parts: Vec<&str> = m.path.split('.').collect();
+        parts.pop();
+        common = Some(match common {
+            None => parts,
+            Some(prefix) => prefix
+                .into_iter()
+                .zip(parts)
+                .take_while(|(a, b)| a == b)
+                .map(|(a, _)| a)
+                .collect(),
+        });
+    }
+    common.unwrap_or_default()
+}
+
+fn varied<T>(v: &Varied<T>, each: impl Fn(&T) -> String) -> String {
+    let cases: Vec<String> = v
+        .cases
+        .iter()
+        .map(|c| {
+            format!(
+                "{{{}, {}, {}}}",
+                lit(c.env.unwrap_or("")),
+                lit(c.side.unwrap_or("")),
+                each(&c.value)
+            )
+        })
+        .collect();
+    format!("{{{}}}", cases.join(", "))
+}
+
+fn field(f: &Field) -> String {
+    format!("engine::Field{{{}, {}}}", lit(&f.name), varied(&f.value, template))
+}
+
+fn template(t: &Template) -> String {
+    let pieces: Vec<String> = t
+        .pieces
+        .iter()
+        .map(|p| match p {
+            Piece::Lit(text) => format!("engine::text({})", lit(text)),
+            Piece::Ph(ph) => {
+                let (name, arg) = match &ph.name {
+                    Name::Login(f) => ("LOGIN", f.as_str()),
+                    Name::Option(o) => ("OPTION", o.as_str()),
+                    other => (name(other), ""),
+                };
+                let (absent, otherwise) = match &ph.absent {
+                    Absent::Required => ("REQUIRED", ""),
+                    Absent::Omit => ("OMIT", ""),
+                    Absent::Or(text) => ("OR", text.as_str()),
+                };
+                let (format, pattern) = format(ph.format.as_ref());
+                let mut args = vec![format!("engine::Name::{name}")];
+                let tail = [
+                    format!("engine::Absent::{absent}"),
+                    lit(otherwise),
+                    lit(arg),
+                    format!("engine::Format::{format}"),
+                    lit(&pattern),
+                ];
+                let defaults = [
+                    "engine::Absent::REQUIRED",
+                    "\"\"",
+                    "\"\"",
+                    "engine::Format::NONE",
+                    "\"\"",
+                ];
+                let used = (0..tail.len())
+                    .rev()
+                    .find(|&i| tail[i] != defaults[i])
+                    .map_or(0, |i| i + 1);
+                args.extend(tail.into_iter().take(used));
+                format!("engine::value({})", args.join(", "))
+            }
+        })
+        .collect();
+    format!("engine::Template{{{}}}", pieces.join(", "))
+}
+
+fn name(n: &Name) -> &'static str {
+    match n {
+        Name::Symbol => "SYMBOL",
+        Name::Side => "SIDE",
+        Name::Quantity => "QUANTITY",
+        Name::Price => "PRICE",
+        Name::OrderType => "ORDER_TYPE",
+        Name::TimeInForce => "TIME_IN_FORCE",
+        Name::Venue => "VENUE",
+        Name::Interval => "INTERVAL",
+        Name::Count => "COUNT",
+        Name::Before => "BEFORE",
+        Name::Adjusted => "ADJUSTED",
+        Name::Currency => "CURRENCY",
+        Name::From => "FROM",
+        Name::To => "TO",
+        Name::OrderId => "ORDER_ID",
+        Name::Branch => "BRANCH",
+        Name::Token => "TOKEN",
+        Name::Login(_) => "LOGIN",
+        Name::Option(_) => "OPTION",
+    }
+}
+
+fn format(f: Option<&Format>) -> (&'static str, String) {
+    match f {
+        None => ("NONE", String::new()),
+        Some(Format::Pattern(p)) => ("PATTERN", p.clone()),
+        Some(Format::Rfc3339) => ("RFC3339", String::new()),
+        Some(Format::EpochSeconds) => ("EPOCH_S", String::new()),
+        Some(Format::EpochMillis) => ("EPOCH_MS", String::new()),
+    }
+}
+
+fn pred(spec: &Spec, p: &Pred) -> String {
+    let conds: Vec<String> = p.conds.iter().map(|c| cond(spec, c)).collect();
+    format!("engine::Pred{{{}}}", conds.join(", "))
+}
+
+fn cond(spec: &Spec, c: &Cond) -> String {
+    let e = &spec.envelope;
+    let status = c.key == "status";
+    let path = match c.key.as_str() {
+        "status" => String::new(),
+        "code" => e.code.as_ref().map_or("code".to_string(), |(p, _)| p.clone()),
+        "message" => e.message.as_ref().map_or("message".to_string(), |(p, _)| p.clone()),
+        other => other.to_string(),
+    };
+    let lits: Vec<String> = c
+        .lits
+        .iter()
+        .map(|(env, l)| {
+            let env = lit(env.unwrap_or(""));
+            match l {
+                Lit::Status(low, high) => format!("engine::status({env}, {low}, {high})"),
+                Lit::Text(text) => format!("engine::equals({env}, {})", lit(text)),
+            }
+        })
+        .collect();
+    format!("engine::Cond{{{status}, {}, {{{}}}}}", lit(&path), lits.join(", "))
+}
