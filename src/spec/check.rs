@@ -31,6 +31,16 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
             placeholders(spec, None, "[signing]", t, &mut err);
         }
     }
+    if let Some(p) = spec.envelope.rate_limited.iter().find(|p| p.pace)
+        && spec.hosts.iter().all(|h| h.budget.is_none())
+    {
+        err(
+            Code::MissingKey,
+            "`pace` holds a host's budget, and no host in [hosts] has one".into(),
+            p.span,
+            "here",
+        );
+    }
     let cases = spec.calls.iter().flat_map(|c| &c.cases);
     let before = spec.calls.iter().flat_map(|c| c.before.iter().map(|b| &b.call));
     for call in spec.token.iter().chain(&spec.calls).chain(cases).chain(before) {

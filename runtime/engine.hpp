@@ -481,6 +481,8 @@ struct Spec {
   std::vector<Pred> rate_limited_;
   /** @brief Each `rate_limited_` reply's wait in seconds where no header states one; 0 for none. */
   std::vector<long long> waits_;
+  /** @brief Whether an order's reply that matches the rate-limited reply of the same index holds its host's budget. */
+  std::vector<bool> paces_;
   /** @brief The header with the wait in seconds, or with `retry_at_` the epoch second it ends. */
   std::string retry_;
   bool retry_at_{false};
@@ -2479,6 +2481,7 @@ private:
     }
     if (order) {
       error.message_ += "; the outcome is unknown";
+      hold(call, reply);
       return error;
     }
     if (matches_any(spec_->rate_limited_, reply)) {
@@ -2513,6 +2516,22 @@ private:
       }
     }
     return std::nullopt;
+  }
+
+  /** Holds the call's host's budget for the wait of a rate-limited reply the spec paces. */
+  void hold(const Call& call, const Reply& reply) {
+    const auto pacer = pacers_.find(call.host_);
+    if (pacer == pacers_.end()) {
+      return;
+    }
+    for (std::size_t index = 0; index < spec_->rate_limited_.size(); ++index) {
+      if (spec_->paces_[index] && holds(spec_->rate_limited_[index], reply)) {
+        if (const auto seconds = wait(reply)) {
+          pacer->second->hold(*seconds);
+        }
+        return;
+      }
+    }
   }
 
   /** Waits until the call's host, where it has a budget, admits a request of the class. */

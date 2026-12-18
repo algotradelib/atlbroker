@@ -1154,6 +1154,7 @@ impl Reader<'_> {
                     conds: vec![],
                     span: item.span,
                     wait: None,
+                    pace: false,
                 },
                 compare: vec![],
                 is: None,

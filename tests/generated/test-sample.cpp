@@ -1037,6 +1037,24 @@ TEST_CASE("a throttled reply states its wait in a header or by its rule", "[repl
   CHECK(result.error().retry_after_ == std::chrono::seconds(30));
 }
 
+TEST_CASE("a throttled order reply holds its host's budget for the wait only where the spec paces it", "[replies]") {
+  auto script = std::make_shared<Script>();
+  auto client = strict_client(script);
+  const auto now = std::chrono::duration_cast<std::chrono::seconds>(script->now_.time_since_epoch()).count();
+  const auto quoted = [&] {
+    script->add(200, R"({"data":[{"code":"XAAPL","last":"1","cur":"USD"}]})");
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE(client->quote(us("AAPL")));
+    return std::chrono::steady_clock::now() - start;
+  };
+  script->add(403, R"({"code":"SLOW"})");
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+  CHECK(quoted() < std::chrono::milliseconds(500));
+  script->add(429, "{}", {{"X-RateLimit-Reset", std::to_string(now + 1)}});
+  CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
+  CHECK(quoted() >= std::chrono::milliseconds(900));
+}
+
 TEST_CASE("a code is cut from the message text", "[replies]") {
   auto script = std::make_shared<Script>();
   auto client = connect<ahead::Operations>(script, keyed<ahead::Config>());

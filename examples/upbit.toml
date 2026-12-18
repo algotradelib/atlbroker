@@ -37,8 +37,8 @@ ok = { status = "2xx" }
 code = "error.name"
 message = "error.message"
 unauthorized = [{ status = 401, code = ["invalid_query_payload", "jwt_verification", "expired_access_key", "no_authorization_ip", "no_authorization_token", "out_of_scope"] }, { status = 403, code = ["out_of_scope"] }]
-# 418 is a ban for its stated wait, 60 seconds when none is stated.
-rate_limited = [{ status = 429, wait = 1 }, { status = 418, wait = 60 }]
+# 418 is a ban for its stated wait, 60 seconds when none is stated; after an order too, every request waits.
+rate_limited = [{ status = 429, wait = 1, pace = true }, { status = 418, wait = 60, pace = true }]
 retry_after = "headers.Retry-After"
 
 # An order is named by its uuid, never reused.

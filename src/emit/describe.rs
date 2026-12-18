@@ -113,6 +113,7 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
     for p in &e.rate_limited {
         o.line(&format!("s.rate_limited_.push_back({});", pred(spec, p)));
         o.line(&format!("s.waits_.push_back({});", p.wait.unwrap_or(0)));
+        o.line(&format!("s.paces_.push_back({});", p.pace));
     }
     let parts: Vec<String> = spec.reference.parts.iter().map(|p| lit(p)).collect();
     o.line(&format!("s.parts_ = {{{}}};", parts.join(", ")));

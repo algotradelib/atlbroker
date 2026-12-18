@@ -30,6 +30,8 @@ pub struct Pred {
     pub span: Span,
     /// `rate_limited`'s `wait`: the seconds to hold when no header states them.
     pub wait: Option<i64>,
+    /// `rate_limited`'s `pace = true`: an order's reply holds its host's budget for the wait too.
+    pub pace: bool,
 }
 
 /// An acknowledgement field and its empty forms: absent and `""` always, and with `zero` an all-zero number or text.
@@ -134,11 +136,17 @@ impl Reader<'_> {
         };
         let mut conds = vec![];
         let mut wait = None;
+        let mut pace = false;
         for e in entries {
             if e.key == "wait" && what.contains("rate_limited") {
                 match e.value.kind {
                     Kind::Int(n) if n > 0 => wait = Some(n),
                     _ => self.error(Code::BadValue, "a wait is a number of seconds", e.value.span, "here"),
+                }
+            } else if e.key == "pace" && what.contains("rate_limited") {
+                match e.value.kind {
+                    Kind::Bool(b) => pace = b,
+                    _ => self.error(Code::WrongType, "`pace` is true or false", e.value.span, "here"),
                 }
             } else if let Some(c) = self.cond(e, what) {
                 conds.push(c);
@@ -148,6 +156,7 @@ impl Reader<'_> {
             conds,
             span: node.span,
             wait,
+            pace,
         })
     }
 
@@ -366,6 +375,7 @@ impl Reader<'_> {
                     conds,
                     span: e.value.span,
                     wait: None,
+                    pace: false,
                 },
                 acknowledgement,
                 category,
