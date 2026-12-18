@@ -115,6 +115,10 @@ struct Broker {
     return session_.buying_power(currency);
   }
 
+  auto bars(const atl::BarQuery& query) {
+    return session_.bars(query);
+  }
+
   auto working_orders() {
     return session_.working_orders();
   }
@@ -785,7 +789,7 @@ TEST_CASE("an index step reads a row whose words strip unsign and skip a zero", 
   CHECK(quote.value().last_price_ == atl::Decimal64::parse("101.5"));
   CHECK(!quote.value().volume_);
   CHECK(!client->quote(us("AAPL")));
-  CHECK(script->sent_[0].target_ == "/quote?code=XAAPL");
+  CHECK(script->sent_[0].target_ == "/quote?code=XAAPL&ts=1772467200000");
 }
 
 TEST_CASE("a row pick takes its first row and no row is not listed", "[forms]") {
@@ -868,5 +872,46 @@ TEST_CASE("a label holds its code and a shared code reads unknown", "[forms]") {
   CHECK(second.side_ == atl::OrderSide::SELL);
   CHECK(second.type_ == atl::OrderType::MARKET);
   CHECK(second.time_in_force_ == atl::TimeInForce::UNKNOWN);
-  CHECK(script->sent_[1].target_ == "/history?from=20260302&to=20260302&until=1772413200000");
+  CHECK(script->sent_[1].target_.find("&until=1772413200000") != std::string::npos);
+}
+
+TEST_CASE("a value by order type is sent for that type and an unspecified venue for none", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(200, R"({"id":"1"})");
+  REQUIRE(client->place(order("AAPL", atl::OrderSide::BUY, atl::OrderType::MARKET, "3", std::nullopt)));
+  REQUIRE(script->sent_.size() == 1);
+  CHECK(script->sent_[0].body_ == R"({"code":"AAPL","side":"B","ord":"01","qty":"3","kind":"M"})");
+}
+
+TEST_CASE("a count is what is still wanted with its offset and cap and a bound falls back to now", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  const auto bar = [](std::string t) {
+    return R"({"t":)" + t + R"(,"o":"1","h":"2","l":"1","c":"2","v":"9"})";
+  };
+  script->add(200, R"({"rows":[)" + bar("1772460060000") + "," + bar("1772460000000") + "]}");
+  script->add(200, R"({"rows":[)" + bar("1772459940000") + "]}");
+  atl::BarQuery query;
+  query.instrument_ = us("AAPL");
+  query.interval_ = atl::BarInterval::ONE_MINUTE;
+  query.count_ = 3;
+  const auto series = client->bars(query);
+  REQUIRE(series);
+  CHECK(series.value().bars_.size() == 3);
+  REQUIRE(script->sent_.size() == 2);
+  CHECK(script->sent_[0].target_ == "/bars?code=AAPL&count=4&to=2026-03-02T15%3A59%3A59Z");
+  CHECK(script->sent_[1].target_ == "/bars?code=AAPL&count=2&to=2026-03-02T15%3A59%3A59Z&until=1772460000000");
+}
+
+TEST_CASE("a date range is sent as the market's instants and a list repeats its key", "[forms]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(200, R"({"rows":[]})");
+  script->add(200, R"({"rows":[]})");
+  REQUIRE(client->order_history(atl::Date{2026, 3, 2}, atl::Date{2026, 3, 2}));
+  REQUIRE(client->order_history(atl::Date{2026, 7, 1}, atl::Date{2026, 7, 2}));
+  const std::string states = "&states[]=done&states[]=cancel";
+  CHECK(script->sent_[0].target_ == "/history?from=2026-03-02T04%3A59%3A59Z&to=2026-03-03T05%3A00%3A00Z" + states);
+  CHECK(script->sent_[1].target_ == "/history?from=2026-07-01T03%3A59%3A59Z&to=2026-07-03T04%3A00%3A00Z" + states);
 }

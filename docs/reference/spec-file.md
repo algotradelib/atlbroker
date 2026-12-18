@@ -24,6 +24,7 @@ Where the account trades, in the names pyatl's `Market` takes.
 | `currency` | the account's currency, a code in capitals such as `USD` or `USDT`; required |
 | `open`, `close` | the regular session, `HH:MM` local time; `00:00` and `24:00` by default |
 | `utc_offset` | the fixed offset that dates the market's day, `+HH:MM` or `-HH:MM`; `+00:00` by default |
+| `time_zone` | in place of `utc_offset`: `America/New_York`, with its daylight time, `Asia/Seoul` or `UTC` |
 | `intervals` | the bars the broker gives, from `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h` and `1d`; required, with `1d` |
 
 `1d` is required because a run proves the market day by its daily bar.

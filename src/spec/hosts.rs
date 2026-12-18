@@ -13,8 +13,17 @@ pub struct Market {
     pub open: String,
     pub close: String,
     pub utc_offset: String,
+    /// `America/New_York`, `Asia/Seoul` or `UTC`, in place of `utc_offset`.
+    pub time_zone: Option<String>,
     pub intervals: Vec<String>,
 }
+
+/// The time zones a market may name, with the offset of their standard time.
+pub const TIME_ZONES: &[(&str, &str)] = &[
+    ("America/New_York", "-05:00"),
+    ("Asia/Seoul", "+09:00"),
+    ("UTC", "+00:00"),
+];
 
 pub const COUNTRIES: &[&str] = &["KR", "US"];
 pub const VENUES: &[&str] = &["KRX", "NXT", "COMBINED", "unspecified"];
@@ -90,6 +99,7 @@ impl Reader<'_> {
             "open",
             "close",
             "utc_offset",
+            "time_zone",
             "intervals",
         ];
         let Some(entries) = self.table(&entry.value, "market", KEYS) else {
@@ -114,6 +124,24 @@ impl Reader<'_> {
             let Some(text) = self.str_of(&e.value, &what) else {
                 continue;
             };
+            if e.key == "time_zone" {
+                match TIME_ZONES.iter().find(|(z, _)| *z == text) {
+                    Some((zone, offset)) if !entries.iter().any(|o| o.key == "utc_offset") => {
+                        m.time_zone = Some(zone.to_string());
+                        m.utc_offset = offset.to_string();
+                    }
+                    found => {
+                        let names: Vec<&str> = TIME_ZONES.iter().map(|(z, _)| *z).collect();
+                        let why = if found.is_some() {
+                            "give `time_zone` or `utc_offset`, not both".to_string()
+                        } else {
+                            format!("{what} is one of {}, not `{text}`", names.join(", "))
+                        };
+                        self.error(Code::BadValue, why, e.value.span, "here");
+                    }
+                }
+                continue;
+            }
             let choices = match e.key.as_str() {
                 "country" => COUNTRIES,
                 "venue" => VENUES,

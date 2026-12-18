@@ -26,12 +26,15 @@ pub enum Body {
 }
 
 pub const SIDES: &[&str] = &["buy", "sell"];
+/// The order types a value may differ by.
+pub const TYPES: &[&str] = &["limit", "market"];
 
 /// One case of a value that differs by environment, by side, or by both (environment first).
 #[derive(Clone, Debug)]
 pub struct Case<T> {
     pub env: Option<&'static str>,
     pub side: Option<&'static str>,
+    pub order_type: Option<&'static str>,
     pub span: Span,
     pub value: T,
 }
@@ -42,11 +45,16 @@ pub struct Varied<T> {
 }
 
 impl<T> Varied<T> {
-    /// The value sent for an environment and a side, or none when the spec gives none.
-    pub fn pick(&self, env: &str, side: Option<&str>) -> Option<&T> {
+    /// The value sent for an environment, a side and an order type, or none when the spec gives none; no order type
+    /// takes any.
+    pub fn pick(&self, env: &str, side: Option<&str>, order_type: Option<&str>) -> Option<&T> {
         self.cases
             .iter()
-            .find(|c| c.env.is_none_or(|e| e == env) && c.side.is_none_or(|s| side == Some(s)))
+            .find(|c| {
+                c.env.is_none_or(|e| e == env)
+                    && c.side.is_none_or(|s| side == Some(s))
+                    && c.order_type.is_none_or(|t| order_type.is_none_or(|o| o == t))
+            })
             .map(|c| &c.value)
     }
 
@@ -100,11 +108,11 @@ impl Call {
     }
 
     /// The fields and headers sent for an environment and a side, with the request fields the path takes.
-    pub fn sent(&self, env: &str, side: Option<&str>) -> Vec<(&Field, &Template)> {
+    pub fn sent(&self, env: &str, side: Option<&str>, order_type: Option<&str>) -> Vec<(&Field, &Template)> {
         self.request
             .iter()
             .chain(&self.headers)
-            .filter_map(|f| f.value.pick(env, side).map(|t| (f, t)))
+            .filter_map(|f| f.value.pick(env, side, order_type).map(|t| (f, t)))
             .collect()
     }
 }
@@ -316,12 +324,19 @@ impl Reader<'_> {
         let mut out = vec![];
         for e in entries {
             let what = format!("`{path}.{}`", e.key);
-            let value = self.varied(&e.value, &what, sided, &mut |r, n| r.template(n, &what));
-            out.push(Field {
-                name: e.key.clone(),
-                span: e.key_span,
-                value,
-            });
+            // A list sends the field once for each value.
+            let items: Vec<&Node> = match &e.value.kind {
+                Kind::Array(items) if path.ends_with("request") => items.iter().collect(),
+                _ => vec![&e.value],
+            };
+            for item in items {
+                let value = self.varied(item, &what, sided, &mut |r, n| r.template(n, &what));
+                out.push(Field {
+                    name: e.key.clone(),
+                    span: e.key_span,
+                    value,
+                });
+            }
         }
         out
     }
@@ -355,6 +370,7 @@ impl Reader<'_> {
                 out.push(Case {
                     env,
                     side: None,
+                    order_type: None,
                     span: node.span,
                     value,
                 });
@@ -362,10 +378,11 @@ impl Reader<'_> {
             return;
         };
         let envs = entries.iter().all(|e| ENVIRONMENTS.contains(&e.key.as_str()));
-        let sides = entries.iter().all(|e| SIDES.contains(&e.key.as_str()));
+        let types = entries.iter().all(|e| TYPES.contains(&e.key.as_str()));
+        let sides = types || entries.iter().all(|e| SIDES.contains(&e.key.as_str()));
         if entries.is_empty() || !(envs && by_env || sides) {
             let allowed = if by_env {
-                "real and demo, or buy and sell"
+                "real and demo, or buy and sell, or limit and market"
             } else {
                 "buy and sell"
             };
@@ -397,6 +414,7 @@ impl Reader<'_> {
                 continue;
             }
             let side = SIDES.iter().find(|s| **s == e.key).copied();
+            let order_type = TYPES.iter().find(|s| **s == e.key).copied();
             match &e.value.kind {
                 Kind::Table(_) => self.error(
                     Code::WrongType,
@@ -409,6 +427,7 @@ impl Reader<'_> {
                         out.push(Case {
                             env,
                             side,
+                            order_type,
                             span: e.key_span,
                             value,
                         });
@@ -501,7 +520,7 @@ mod tests {
                 .headers
                 .iter()
                 .find(|h| h.name == "tr_id")
-                .and_then(|h| h.value.pick(env, Some(side)))
+                .and_then(|h| h.value.pick(env, Some(side), None))
                 .map(|t| format!("{:?}", t.pieces))
         };
         assert!(tr("real", "buy").unwrap().contains("TB"));

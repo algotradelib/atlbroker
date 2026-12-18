@@ -2,7 +2,7 @@
 
 use super::{Out, lit};
 use crate::spec::{
-    Absent, Body, Call, Cond, Field, Form, Format, Lit, Method, Name, Op, PathPiece, Piece, Pred, Spec, Template,
+    Absent, Body, Call, Cond, Edge, Field, Form, Format, Lit, Method, Name, Op, PathPiece, Piece, Pred, Spec, Template,
     Varied,
 };
 
@@ -23,6 +23,9 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
     o.line(&format!("s.currency_ = {};", lit(&m.currency)));
     let offset = crate::spec::minutes(&m.utc_offset, true).unwrap_or(0);
     o.line(&format!("s.utc_offset_ = std::chrono::minutes({offset});"));
+    if let Some(zone) = &m.time_zone {
+        o.line(&format!("s.time_zone_ = {};", lit(zone)));
+    }
     let intervals: Vec<String> = m
         .intervals
         .iter()
@@ -35,7 +38,7 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
         let urls: Vec<String> = h
             .urls
             .iter()
-            .map(|(env, url)| format!("{{{}, \"\", {}}}", lit(env.unwrap_or("")), lit(url)))
+            .map(|(env, url)| format!("{{{}, \"\", {}, \"\"}}", lit(env.unwrap_or("")), lit(url)))
             .collect();
         o.line(&format!(
             "s.hosts_.push_back({{{}, {{{}}}}});",
@@ -272,10 +275,11 @@ fn varied<T>(v: &Varied<T>, each: impl Fn(&T) -> String) -> String {
         .iter()
         .map(|c| {
             format!(
-                "{{{}, {}, {}}}",
+                "{{{}, {}, {}, {}}}",
                 lit(c.env.unwrap_or("")),
                 lit(c.side.unwrap_or("")),
-                each(&c.value)
+                each(&c.value),
+                lit(c.order_type.unwrap_or(""))
             )
         })
         .collect();
@@ -302,6 +306,8 @@ fn template(t: &Template) -> String {
                     Absent::Required => ("REQUIRED", ""),
                     Absent::Omit => ("OMIT", ""),
                     Absent::Or(text) => ("OR", text.as_str()),
+                    Absent::Now => ("NOW", ""),
+                    Absent::Today => ("TODAY", ""),
                 };
                 let (format, pattern) = format(ph.format.as_ref());
                 let mut args = vec![format!("engine::Name::{name}")];
@@ -311,6 +317,14 @@ fn template(t: &Template) -> String {
                     lit(arg),
                     format!("engine::Format::{format}"),
                     lit(&pattern),
+                    format!("{}", ph.offset),
+                    format!("{}", ph.cap.unwrap_or(0)),
+                    match ph.edge {
+                        None => "engine::Edge::NONE",
+                        Some(Edge::Start) => "engine::Edge::START",
+                        Some(Edge::End) => "engine::Edge::END",
+                    }
+                    .to_string(),
                 ];
                 let defaults = [
                     "engine::Absent::REQUIRED",
@@ -318,6 +332,9 @@ fn template(t: &Template) -> String {
                     "\"\"",
                     "engine::Format::NONE",
                     "\"\"",
+                    "0",
+                    "0",
+                    "engine::Edge::NONE",
                 ];
                 let used = (0..tail.len())
                     .rev()
@@ -350,6 +367,7 @@ fn name(n: &Name) -> &'static str {
         Name::OrderId => "ORDER_ID",
         Name::Branch => "BRANCH",
         Name::Token => "TOKEN",
+        Name::Now => "NOW",
         Name::Login(_) => "LOGIN",
         Name::Option(_) => "OPTION",
     }

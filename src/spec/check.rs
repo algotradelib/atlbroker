@@ -106,10 +106,10 @@ type Err<'a> = dyn FnMut(Code, String, Span, &str) + 'a;
 fn binds(spec: &Spec, name: &Name, op: Option<Op>, headers: bool) -> bool {
     use Name::*;
     let Some(op) = op else {
-        return matches!(name, Login(_) | Option(_)) || (headers && *name == Token);
+        return matches!(name, Login(_) | Option(_) | Now) || (headers && *name == Token);
     };
     match name {
-        Login(_) | Option(_) | Token => true,
+        Login(_) | Option(_) | Token | Now => true,
         Symbol => matches!(op, Op::Quote | Op::Bars | Op::Instrument | Op::Place | Op::Cancel),
         Interval | Count | Before | Adjusted => op == Op::Bars,
         Currency => op == Op::BuyingPower,
@@ -304,7 +304,7 @@ fn variants(spec: &Spec, call: &Call) -> Vec<Variant> {
 /// there has, all of them where none does.
 fn order_types(spec: &Spec, call: &Call, env: &str, side: &str) -> Vec<&'static str> {
     let mut out = PLACED.to_vec();
-    for (f, t) in call.sent(env, Some(side)) {
+    for (f, t) in call.sent(env, Some(side), None) {
         if t.placeholders().any(|p| p.name == Name::OrderType)
             && let Some(table) = spec.values.iter().find(|v| v.field == f.name)
         {
@@ -325,7 +325,7 @@ fn survives(spec: &Spec, t: &Template, v: &Variant) -> bool {
 }
 
 fn carries(spec: &Spec, call: &Call, name: &Name, v: &Variant) -> bool {
-    call.sent(v.env, v.side)
+    call.sent(v.env, v.side, v.order_type)
         .iter()
         .any(|(_, t)| survives(spec, t, v) && t.placeholders().any(|p| p.name == *name))
 }
@@ -376,7 +376,7 @@ fn paths(spec: &Spec, call: &Call, err: &mut Err) {
     let all = variants(spec, call);
     let missing: Vec<Variant> = all
         .iter()
-        .filter(|v| call.path.pick(v.env, v.side).is_none())
+        .filter(|v| call.path.pick(v.env, v.side, v.order_type).is_none())
         .copied()
         .collect();
     if !missing.is_empty() {
@@ -402,13 +402,17 @@ fn paths(spec: &Spec, call: &Call, err: &mut Err) {
             seen.push(name);
             let has = |v: &&Variant| {
                 call.path
-                    .pick(v.env, v.side)
+                    .pick(v.env, v.side, v.order_type)
                     .is_some_and(|p| p.iter().any(|x| matches!(x, PathPiece::Field(n, _) if n == name)))
             };
             let used: Vec<Variant> = all.iter().filter(has).copied().collect();
             let missing: Vec<Variant> = used
                 .iter()
-                .filter(|v| !f.value.pick(v.env, v.side).is_some_and(|t| survives(spec, t, v)))
+                .filter(|v| {
+                    !f.value
+                        .pick(v.env, v.side, v.order_type)
+                        .is_some_and(|t| survives(spec, t, v))
+                })
                 .copied()
                 .collect();
             if !missing.is_empty() {
@@ -474,7 +478,7 @@ fn bindings(spec: &Spec, call: &Call, err: &mut Err) {
         if missing.iter().all(|v| carries(spec, call, &name, &present(v))) {
             let mut left_out: Vec<String> = vec![];
             for v in &missing {
-                for (_, t) in call.sent(v.env, v.side) {
+                for (_, t) in call.sent(v.env, v.side, v.order_type) {
                     if !t.placeholders().any(|p| p.name == name) {
                         continue;
                     }

@@ -52,13 +52,13 @@ A path's `{field}` names a field of `request`; its value is sent in the path, as
 
 ## Environments and sides
 
-A path, a header or a request field may differ by environment and, for place and cancel, by side, as a table: by `real` and `demo`, by `buy` and `sell`, or by environment and then side.
+A path, a header or a request field may differ by environment and, for place and cancel, by side or by order type, as a table: by `real` and `demo`, by `buy` and `sell`, by `limit` and `market`, or by environment and then one of the others.
 
 ```toml
 headers = { tr_id = { real = { buy = "TB01", sell = "TS01" }, demo = { buy = "VB01", sell = "VS01" } } }
 ```
 
-A field that has no value for an environment or a side is not sent there.
+A field that has no value for an environment, a side or an order type is not sent there.
 A path has a value for every environment and side, and so does each field it sends: a path leaves no field out.
 Other calls have no side, so a value by side is refused there.
 
@@ -76,6 +76,10 @@ A placeholder is a value's name, a format for a date or a time, and what to send
 | `{price or 0}` | the value, or the text after `or` |
 | `{price or ''}` | the value, or the empty text |
 | `{before YYYYMMDDHHmmss?}` | a time, in its format, or nothing |
+| `{before RFC 3339 or now}` | a time, or the time of the call; `or today` sends the start of the market's day |
+| `{before - 1s epoch ms}` | a time moved by `ms`, `s`, `h` or `d` |
+| `{from start RFC 3339}` | the instant a day begins in the market's time; `end` is 24 hours later |
+| `{count + 1 max 200}` | a count moved by a number, and at most the number after `max` |
 
 A call has these values:
 
@@ -84,17 +88,19 @@ A call has these values:
 | `{login.NAME}` | every call | when optional without a default |
 | `{option.NAME}` | every call | when not required, without a default |
 | `{token}` | every call but `[token]`, with a `[token]` | never |
+| `{now FORMAT}` | every call: the time of the call | never |
 | `{symbol}` | quote, bars, instrument, place, cancel | never |
-| `{interval}`, `{count}`, `{adjusted}` | bars | never |
+| `{interval}`, `{count}`, `{adjusted}` | bars; `{count}` is the bars still wanted on each page | never |
 | `{before FORMAT}` | bars: the newest bar asked for | when the latest bars are asked for |
 | `{currency}` | buying_power | never |
-| `{side}`, `{order_type}`, `{time_in_force}`, `{venue}` | place, cancel | never |
+| `{side}`, `{order_type}`, `{time_in_force}`, `{venue}` | place, cancel | never, but `{venue?}` leaves an unspecified venue out |
 | `{quantity}` | place | never |
 | `{price}` | place, cancel | for a market order |
 | `{order_id}`, `{branch}` | cancel: the parts of the order's reference | never |
 | `{from FORMAT}`, `{to FORMAT}` | order_history: the first and the last day | never |
 
 A placeholder a call does not have is refused, and so is one that may be absent and says nothing for it.
+A request field written as a list is sent once for each template, `"states[]" = ["wait", "watch"]`; a query key keeps its brackets.
 A cancel sends no quantity: it cancels the whole remainder, and states it as the broker's document does.
 
 Place sends `{quantity}` in every order it can send, and `{price}` in every limit order: in each environment and side, for each order type its tables have there, with every optional value absent.

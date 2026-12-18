@@ -13,7 +13,7 @@ pub use hosts::{Host, LoginField, Market, OptType, OptionDecl, minutes};
 pub use listings::{Flag, PageRequest, Paging};
 pub use outcomes::{Ack, Cond, Envelope, Lit, Pred, Refusal};
 pub use tables::{Form, Mapped, Table, Word};
-pub use template::{Absent, Format, Name, Piece, Placeholder, Template};
+pub use template::{Absent, Edge, Format, Name, Piece, Placeholder, Template};
 
 use crate::diag::{Code, Diag, Span};
 use crate::toml::{Entry, Kind, Node};

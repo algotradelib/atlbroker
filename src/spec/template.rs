@@ -24,6 +24,7 @@ pub enum Name {
     OrderId,
     Branch,
     Token,
+    Now,
     Login(String),
     Option(String),
 }
@@ -54,6 +55,7 @@ impl Name {
             "order_id" => Name::OrderId,
             "branch" => Name::Branch,
             "token" => Name::Token,
+            "now" => Name::Now,
             _ => return None,
         })
     }
@@ -81,6 +83,17 @@ pub enum Absent {
     Omit,
     /// `or TEXT`: TEXT is sent; `''` is the empty text.
     Or(String),
+    /// `{before ... or now}`: the time of the call.
+    Now,
+    /// `{before ... or today}`: the start of the market's day.
+    Today,
+}
+
+/// `start` or `end`: the instant a date begins, or begins plus 24 hours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Start,
+    End,
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +102,11 @@ pub struct Placeholder {
     pub text: String,
     pub format: Option<Format>,
     pub absent: Absent,
+    pub edge: Option<Edge>,
+    /// Added to the value: milliseconds for a time, a number for `{count}`.
+    pub offset: i64,
+    /// `{count max N}`.
+    pub cap: Option<i64>,
     pub span: Span,
 }
 
@@ -250,10 +268,53 @@ impl Reader<'_> {
         } else {
             (text, Absent::Required)
         };
-        let (name_text, format_text) = match body.split_once(' ') {
-            Some((n, f)) => (n, Some(f.trim())),
-            None => (body, None),
+        let (name_text, mut rest) = body.split_once(' ').map_or((body, ""), |(n, r)| (n, r.trim()));
+        let mut edge = None;
+        for (word, e) in [("start", Edge::Start), ("end", Edge::End)] {
+            if rest == word || rest.starts_with(&format!("{word} ")) {
+                edge = Some(e);
+                rest = rest[word.len()..].trim_start();
+            }
+        }
+        let mut offset = 0;
+        let sign = match rest.chars().next() {
+            Some('+') => 1,
+            Some('-') => -1,
+            _ => 0,
         };
+        if sign != 0 {
+            let (amount, after) = rest[1..]
+                .trim_start()
+                .split_once(' ')
+                .unwrap_or((rest[1..].trim_start(), ""));
+            let Some(v) = amount_of(amount, name_text == "count") else {
+                self.error(
+                    Code::BadPlaceholder,
+                    format!("`{amount}` is not an amount: a whole number, with ms, s, h or d for a time"),
+                    span,
+                    "here",
+                );
+                return None;
+            };
+            offset = sign * v;
+            rest = after.trim();
+        }
+        let mut cap = None;
+        if let Some(after) = rest.strip_prefix("max ") {
+            let (n, after) = after.split_once(' ').unwrap_or((after, ""));
+            cap = n.parse::<i64>().ok().filter(|n| *n > 0);
+            if cap.is_none() {
+                self.error(
+                    Code::BadPlaceholder,
+                    format!("`max {n}` is not a whole number above 0"),
+                    span,
+                    "here",
+                );
+                return None;
+            }
+            rest = after.trim();
+        }
+        let format_text = (!rest.is_empty()).then_some(rest);
         if name_text.is_empty() {
             self.error(Code::BadPlaceholder, "an empty placeholder: name a value", span, "here");
             return None;
@@ -267,7 +328,33 @@ impl Reader<'_> {
             );
             return None;
         };
-        let dated = matches!(name, Name::Before | Name::From | Name::To);
+        let timed = matches!(name, Name::Before | Name::From | Name::To | Name::Now);
+        let misplaced = if edge.is_some() && !matches!(name, Name::From | Name::To) {
+            Some("`start` and `end`")
+        } else if offset != 0 && !timed && name != Name::Count {
+            Some("an offset")
+        } else if cap.is_some() && name != Name::Count {
+            Some("`max`")
+        } else if matches!(absent, Absent::Or(ref t) if t == "now" || t == "today") && name != Name::Before {
+            Some("`or now` and `or today`")
+        } else {
+            None
+        };
+        if let Some(what) = misplaced {
+            self.error(
+                Code::BadPlaceholder,
+                format!("`{{{name_text}}}` takes no {what}"),
+                span,
+                "here",
+            );
+            return None;
+        }
+        let absent = match absent {
+            Absent::Or(t) if t == "now" => Absent::Now,
+            Absent::Or(t) if t == "today" => Absent::Today,
+            other => other,
+        };
+        let dated = timed;
         let format = match (format_text, dated) {
             (None, false) => None,
             (None, true) => {
@@ -290,7 +377,7 @@ impl Reader<'_> {
             }
             (Some(f), true) => {
                 let parsed = Format::parse(f);
-                let date_only = matches!(name, Name::From | Name::To);
+                let date_only = matches!(name, Name::From | Name::To) && edge.is_none();
                 match parsed {
                     Some(p) if !date_only || p.is_date() => Some(p),
                     _ => {
@@ -315,9 +402,28 @@ impl Reader<'_> {
             text: name_text.to_string(),
             format,
             absent,
+            edge,
+            offset,
+            cap,
             span,
         })
     }
+}
+
+/// A count, or a time in milliseconds: `1ms`, `1s`, `1h` or `1d`.
+fn amount_of(text: &str, count: bool) -> Option<i64> {
+    if count {
+        return text.parse().ok();
+    }
+    let digits = text.trim_end_matches(char::is_alphabetic);
+    let unit = match &text[digits.len()..] {
+        "ms" => 1,
+        "s" => 1_000,
+        "h" => 3_600_000,
+        "d" => 86_400_000,
+        _ => return None,
+    };
+    digits.parse::<i64>().ok().map(|n| n * unit)
 }
 
 #[cfg(test)]

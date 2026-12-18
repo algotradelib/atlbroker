@@ -48,7 +48,7 @@ pub fn info(spec: &Spec) -> String {
     let m = &spec.market;
     let list = |items: &mut dyn Iterator<Item = &str>| items.map(q).collect::<Vec<_>>().join(",");
     format!(
-        "{{\"atlbroker\":{},\"name\":{},\"environments\":[{}],\"login\":[{}],\"options\":[{}],\"market\":{{\"country\":{},\"venue\":{},\"currency\":{},\"open\":{},\"close\":{},\"utc_offset\":{}}},\"intervals\":[{}]}}",
+        "{{\"atlbroker\":{},\"name\":{},\"environments\":[{}],\"login\":[{}],\"options\":[{}],\"market\":{{\"country\":{},\"venue\":{},\"currency\":{},\"open\":{},\"close\":{},\"utc_offset\":{}{}}},\"intervals\":[{}]}}",
         q(crate::VERSION),
         q(&spec.name),
         list(&mut spec.environments.iter().copied()),
@@ -60,6 +60,9 @@ pub fn info(spec: &Spec) -> String {
         q(&m.open),
         q(&m.close),
         q(&m.utc_offset),
+        m.time_zone
+            .as_ref()
+            .map_or(String::new(), |z| format!(",\"time_zone\":{}", q(z))),
         list(&mut m.intervals.iter().map(String::as_str)),
     )
 }

@@ -42,6 +42,7 @@ enum class Name {
   ORDER_ID,
   BRANCH,
   TOKEN,
+  NOW,
   LOGIN,
   OPTION,
 };
@@ -51,6 +52,15 @@ enum class Absent {
   REQUIRED,
   OMIT,
   OR,
+  NOW,
+  TODAY,
+};
+
+/** @brief A date sent as the instant it begins, or begins plus 24 hours. */
+enum class Edge {
+  NONE,
+  START,
+  END,
 };
 
 /** @brief How a date or a time is written. */
@@ -76,6 +86,11 @@ struct Piece {
   std::string otherwise_;
   Format format_{Format::NONE};
   std::string pattern_;
+  /** @brief Added to the value: milliseconds for a time, a number for a count. */
+  long long offset_{0};
+  /** @brief A count's most, or 0. */
+  long long cap_{0};
+  Edge edge_{Edge::NONE};
 };
 
 using Template = std::vector<Piece>;
@@ -89,7 +104,8 @@ inline Piece text(std::string literal) {
 /** @brief A placeholder; `arg` names a login field or an option. */
 inline Piece value(
   Name name, Absent absent = Absent::REQUIRED, std::string otherwise = {}, std::string arg = {},
-  Format format = Format::NONE, std::string pattern = {}
+  Format format = Format::NONE, std::string pattern = {}, long long offset = 0, long long cap = 0,
+  Edge edge = Edge::NONE
 ) {
   Piece piece;
   piece.value_ = true;
@@ -99,35 +115,42 @@ inline Piece value(
   piece.arg_ = std::move(arg);
   piece.format_ = format;
   piece.pattern_ = std::move(pattern);
+  piece.offset_ = offset;
+  piece.cap_ = cap;
+  piece.edge_ = edge;
   return piece;
 }
 
-/** @brief A value for an environment and a side; empty means every one. */
+/** @brief A value for an environment, a side and an order type; empty means every one. */
 template <class T>
 struct Case {
   std::string env_;
   std::string side_;
   T value_;
+  std::string type_;
 };
 
 template <class T>
 using Varied = std::vector<Case<T>>;
 
-/** @brief The case for an environment and a side, or null. */
+/** @brief The case for an environment, a side and an order type, or null. */
 template <class T>
-const Case<T>* picked(const Varied<T>& cases, std::string_view env, std::string_view side) {
+const Case<T>* picked(const Varied<T>& cases, std::string_view env, std::string_view side, std::string_view type = {}) {
   for (const auto& one : cases) {
-    if ((one.env_.empty() || one.env_ == env) && (one.side_.empty() || one.side_ == side)) {
+    if (
+      (one.env_.empty() || one.env_ == env) && (one.side_.empty() || one.side_ == side) &&
+      (one.type_.empty() || one.type_ == type)
+    ) {
       return &one;
     }
   }
   return nullptr;
 }
 
-/** @brief The value for an environment and a side, or null. */
+/** @brief The value for an environment, a side and an order type, or null. */
 template <class T>
-const T* pick(const Varied<T>& cases, std::string_view env, std::string_view side) {
-  const auto* one = picked(cases, env, side);
+const T* pick(const Varied<T>& cases, std::string_view env, std::string_view side, std::string_view type = {}) {
+  const auto* one = picked(cases, env, side, type);
   return one == nullptr ? nullptr : &one->value_;
 }
 
@@ -281,6 +304,8 @@ struct Spec {
   atl::Venue venue_{atl::Venue::UNSPECIFIED};
   std::string currency_;
   std::chrono::minutes utc_offset_{0};
+  /** @brief `America/New_York` for its daylight time; otherwise `utc_offset_` holds all year. */
+  std::string time_zone_;
   std::vector<atl::BarInterval> intervals_;
   std::vector<std::string> environments_;
   std::vector<Host> hosts_;
@@ -771,15 +796,15 @@ inline std::optional<atl::Decimal64> number_of(const json::value& value, bool un
     throw std::runtime_error("`" + sign + written + "` is not a number");
   }
 }
-
-/** @brief Percent-encodes all but the unreserved characters. */
-inline std::string encode(std::string_view value) {
+/** @brief Percent-encodes all but the unreserved characters; a query key keeps its brackets, as `states[]`. */
+/** @brief Percent-encodes all but the unreserved characters, and a query key's brackets, as `states[]`, too. */
+inline std::string encode(std::string_view value, bool key = false) {
   static constexpr char hex[] = "0123456789ABCDEF";
   std::string out;
   for (const unsigned char ch : value) {
     if (
       (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' ||
-      ch == '_' || ch == '~'
+      ch == '_' || ch == '~' || (key && (ch == '[' || ch == ']'))
     ) {
       out.push_back(static_cast<char>(ch));
     } else {
@@ -1008,6 +1033,7 @@ inline atl::OrderStatus status_of(std::string_view word) {
 struct Values {
   std::map<Name, std::string> text_;
   std::string side_;
+  std::string type_;
   std::optional<std::chrono::system_clock::time_point> before_;
   std::optional<atl::Date> from_;
   std::optional<atl::Date> to_;
@@ -1095,6 +1121,7 @@ public:
         bar.volume_ = required(call, &row, "volume");
         bar.traded_value_ = number(call, &row, "traded_value");
         out.bars_.push_back(bar);
+        values.text_[Name::COUNT] = std::to_string(wanted - std::min(out.bars_.size(), wanted));
         return out.bars_.size() >= wanted;
       });
       std::sort(out.bars_.begin(), out.bars_.end(), [](const atl::Bar& lhs, const atl::Bar& rhs) {
@@ -1272,6 +1299,7 @@ private:
   Values order_values(const atl::OrderRequest& order) const {
     Values values;
     values.side_ = word_of(order.side_);
+    values.type_ = word_of(order.type_);
     values.text_[Name::SYMBOL] = order.instrument_.symbol_;
     values.text_[Name::SIDE] = values.side_;
     values.text_[Name::ORDER_TYPE] = word_of(order.type_);
@@ -1298,12 +1326,12 @@ private:
     const auto unsupported = [&](const std::string& what) {
       refuse("order_unsupported", spec_->name_ + " does not take " + what);
     };
-    if (const auto* path = picked(call.path_, env_, side)) {
+    if (const auto* path = picked(call.path_, env_, side, values.type_)) {
       sided = !path->side_.empty();
     }
     for (const auto* fields : {&call.request_, &call.headers_}) {
       for (const auto& field : *fields) {
-        const auto* one = picked(field.value_, env_, side);
+        const auto* one = picked(field.value_, env_, side, values.type_);
         if (one == nullptr) {
           continue;
         }
@@ -1394,15 +1422,28 @@ private:
         case Name::TOKEN:
           got = dry ? std::optional<std::string>("") : token_;
           break;
-        case Name::BEFORE:
-          if (values.before_) {
-            got = format_time(*values.before_, piece.format_, piece.pattern_, spec_->utc_offset_);
+        case Name::NOW:
+        case Name::BEFORE: {
+          std::optional<std::chrono::system_clock::time_point> at = piece.name_ == Name::NOW ? now_() : values.before_;
+          if (!at && piece.absent_ == Absent::NOW) {
+            at = now_();
+          } else if (!at && piece.absent_ == Absent::TODAY) {
+            at = midnight(local_date(now_(), offset(now_())));
+          }
+          if (at) {
+            *at += std::chrono::milliseconds(piece.offset_);
+            got = format_time(*at, piece.format_, piece.pattern_, offset(*at));
           }
           break;
+        }
         case Name::FROM:
         case Name::TO: {
           const auto& date = piece.name_ == Name::FROM ? values.from_ : values.to_;
-          if (date) {
+          if (date && piece.edge_ != Edge::NONE) {
+            const auto at = midnight(*date) + std::chrono::hours(piece.edge_ == Edge::END ? 24 : 0) +
+              std::chrono::milliseconds(piece.offset_);
+            got = format_time(at, piece.format_, piece.pattern_, offset(at));
+          } else if (date) {
             got = format_date(*date, piece.pattern_);
           }
           break;
@@ -1413,6 +1454,16 @@ private:
             got = found->second;
           }
         }
+      }
+      if (got && piece.name_ == Name::COUNT) {
+        const auto count = std::stoll(*got) + piece.offset_;
+        got = std::to_string(piece.cap_ > 0 ? std::min(count, piece.cap_) : count);
+      }
+      if (
+        piece.name_ == Name::VENUE && piece.absent_ == Absent::OMIT &&
+        got == std::string(atl::venue_name(atl::Venue::UNSPECIFIED))
+      ) {
+        got.reset();
       }
       const bool word = piece.name_ == Name::SIDE || piece.name_ == Name::ORDER_TYPE ||
         piece.name_ == Name::TIME_IN_FORCE || piece.name_ == Name::VENUE || piece.name_ == Name::INTERVAL ||
@@ -1471,7 +1522,7 @@ private:
     request.method_ = call.method_;
     std::string base;
     request.origin_ = origin(call, base);
-    const auto* path = pick(call.path_, env_, values.side_);
+    const auto* path = pick(call.path_, env_, values.side_, values.type_);
     if (path == nullptr) {
       refuse("no_path", call.name_ + " has no path here");
     }
@@ -1485,7 +1536,7 @@ private:
       std::optional<std::string> sent;
       for (const auto& field : call.request_) {
         if (field.name_ == segment.text_) {
-          if (const auto* one = pick(field.value_, env_, values.side_)) {
+          if (const auto* one = pick(field.value_, env_, values.side_, values.type_)) {
             sent = render(*one, values, field.name_, dry);
           }
         }
@@ -1501,7 +1552,7 @@ private:
       if (std::find(in_path.begin(), in_path.end(), field.name_) != in_path.end()) {
         continue;
       }
-      if (const auto* one = pick(field.value_, env_, values.side_)) {
+      if (const auto* one = pick(field.value_, env_, values.side_, values.type_)) {
         if (auto sent = render(*one, values, field.name_, dry)) {
           fields.emplace_back(field.name_, std::move(*sent));
         }
@@ -1513,7 +1564,7 @@ private:
         continue;
       }
       for (const auto& field : *headers) {
-        if (const auto* one = pick(field.value_, env_, values.side_)) {
+        if (const auto* one = pick(field.value_, env_, values.side_, values.type_)) {
           if (auto sent = render(*one, values, field.name_, dry)) {
             request.headers_.emplace_back(field.name_, std::move(*sent));
           }
@@ -1541,7 +1592,14 @@ private:
     if (call.body_ == Body::JSON) {
       json::object body;
       for (const auto& [name, sent] : fields) {
-        body[name] = sent;
+        if (auto* same = body.if_contains(name)) {
+          if (!same->is_array()) {
+            *same = json::array{*same};
+          }
+          same->as_array().emplace_back(sent);
+        } else {
+          body[name] = sent;
+        }
       }
       request.body_ = json::serialize(body);
       request.headers_.emplace_back("Content-Type", "application/json");
@@ -1549,7 +1607,7 @@ private:
     }
     std::string query;
     for (const auto& [name, sent] : fields) {
-      query += (query.empty() ? "" : "&") + encode(name) + "=" + encode(sent);
+      query += (query.empty() ? "" : "&") + encode(name, true) + "=" + encode(sent);
     }
     if (call.body_ == Body::FORM) {
       request.body_ = query;
@@ -1867,16 +1925,39 @@ private:
     return *got;
   }
 
+  /** The market's offset from UTC at an instant. */
+  std::chrono::minutes offset(std::chrono::system_clock::time_point at) const {
+    if (spec_->time_zone_ != "America/New_York") {
+      return spec_->utc_offset_;
+    }
+    // US daylight time: from the second Sunday of March to the first of November, at 02:00 local.
+    const auto year = local_date(at, std::chrono::hours(-5)).year_;
+    const auto sunday = [year](unsigned month, int nth) {
+      const auto first = days_from_civil(year, month, 1);
+      return first + (7 - ((first % 7) + 11) % 7) % 7 + 7 * (nth - 1);
+    };
+    const auto since = std::chrono::duration_cast<std::chrono::hours>(at.time_since_epoch()).count();
+    const bool daylight = since >= sunday(3, 2) * 24 + 7 && since < sunday(11, 1) * 24 + 6;
+    return std::chrono::hours(daylight ? -4 : -5);
+  }
+
+  /** The instant a market day begins. */
+  std::chrono::system_clock::time_point midnight(const atl::Date& date) const {
+    return instant(date, 0, offset(instant(date, 0, spec_->utc_offset_)));
+  }
+
   /** A stamp's instant: a date alone is its local midnight where `dates` says so, a time alone today's. */
   std::optional<std::chrono::system_clock::time_point> moment(const Stamp& stamp, bool dates) const {
     if (stamp.instant_) {
       return stamp.instant_;
     }
     if (stamp.date_ && (stamp.millis_ || dates)) {
-      return instant(*stamp.date_, stamp.millis_.value_or(0), spec_->utc_offset_);
+      const auto standard = instant(*stamp.date_, stamp.millis_.value_or(0), spec_->utc_offset_);
+      return instant(*stamp.date_, stamp.millis_.value_or(0), offset(standard));
     }
     if (stamp.millis_) {
-      return instant(local_date(now_(), spec_->utc_offset_), *stamp.millis_, spec_->utc_offset_);
+      const auto today = local_date(now_(), offset(now_()));
+      return instant(today, *stamp.millis_, offset(instant(today, *stamp.millis_, spec_->utc_offset_)));
     }
     return std::nullopt;
   }

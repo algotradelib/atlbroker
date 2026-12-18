@@ -6,7 +6,7 @@ doc = "Forms Exchange, invented for tests"
 country = "US"
 venue = "unspecified"
 currency = "USD"
-utc_offset = "+00:00"
+time_zone = "America/New_York"
 intervals = ["1m", "1d"]
 
 [login]
@@ -27,6 +27,9 @@ message = "msg"
 reference = "{order_id}"
 
 # The next page goes on from the last row's time.
+[paging.bars]
+carry = { until = "last.t" }
+
 [paging.back]
 carry = { until = "last.at" }
 max_pages = 3
@@ -34,13 +37,14 @@ max_pages = 3
 [quote]
 method = "GET"
 path = "/quote"
-request = { code = "X{symbol}" }
+request = { code = "X{symbol}", ts = "{now epoch ms}" }
 response."data.0" = { code = "symbol from X{}", last = "price unsigned", vol = "volume unless 0" }
 
 [bars]
 method = "GET"
 path = "/bars"
-request = { code = "{symbol}", count = "{count}" }
+paging = "bars"
+request = { code = "{symbol}", count = "{count + 1 max 4}", to = "{before - 1s RFC 3339 or now}" }
 response.rows = { t = "time epoch ms", o = "open", h = "high", l = "low", c = "close", v = "volume" }
 
 [holdings]
@@ -63,7 +67,7 @@ response."balances[last asset={currency}]" = { free = "cash" }
 [place]
 method = "POST"
 path = "/orders"
-request = { code = "{symbol}", side = "{side}", ord = "{order_type}", tif = "{time_in_force}", qty = "{quantity}", price = "{price?}" }
+request = { code = "{symbol}", side = "{side}", ord = "{order_type}", tif = "{time_in_force}", qty = "{quantity}", price = "{price?}", kind = { market = "M" }, venue = "{venue?}" }
 response = { id = "order_id" }
 
 [cancel]
@@ -78,7 +82,7 @@ incomplete = "the forms broker lists no working orders"
 method = "GET"
 path = "/history"
 paging = "back"
-request = { from = "{from YYYYMMDD}", to = "{to YYYYMMDD}" }
+request = { from = "{from start - 1s RFC 3339}", to = "{to end RFC 3339}", "states[]" = ["done", "cancel"] }
 response.rows = { id = "order_id", code = "symbol", lbl = "side", ord = "order_type", tif = "time_in_force", qty = "quantity", at = "ordered_at epoch ms" }
 
 [values]
