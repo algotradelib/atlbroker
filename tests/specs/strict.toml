@@ -27,7 +27,7 @@ ok = { status = "2xx", rc = ["0", { is = "absent" }] }
 code = ["code", "err"]
 message = "msg"
 unauthorized = { status = 403 }
-rate_limited = [{ status = 403, code = ["SLOW"], wait = 2 }, { status = 429, pace = true }, { rc = "2", wait = 4 }]
+rate_limited = [{ status = 403, code = ["SLOW"], wait = 2 }, { status = 429, pace = true, stated = "message" }, { rc = "2", wait = 4 }]
 retry_at = "headers.X-RateLimit-Reset"
 
 [orders]
@@ -57,6 +57,7 @@ request = { code = "{symbol}", count = "{count left + 1 max 3}", to = "{before -
 response.rows = { t = "time epoch ms", o = "open unsigned optional", s = "symbol required", cur = "currency", h = "high", l = "low", c = "close", v = "volume" }
 max_count = 5
 in_progress = "dropped"
+later = "fails"
 skip = { t = "" }
 
 [holdings]

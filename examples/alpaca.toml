@@ -39,9 +39,10 @@ retry_at = "headers.X-RateLimit-Reset"
 [orders]
 unique_references = true
 
-# next_page_token goes back as page_token; absent, null or empty is the last page.
+# next_page_token goes back as page_token; absent, null or empty is the last page, and any other kind than a string fails.
 [paging.page_token]
 carry = { page_token = "next_page_token" }
+cursor = "text"
 
 # The next page holds the orders submitted before the last row's.
 [paging.until]

@@ -1072,6 +1072,9 @@ TEST_CASE("a throttled reply states its wait in a header its message or by its r
   CHECK(!wait(429, "{}", {{"Retry-After", "0"}}));
   CHECK(wait(403, R"({"code":"SLOW","msg":"wait 1분 30초"})", {{"Retry-After", "0"}}) == std::chrono::seconds(90));
   CHECK(wait(403, R"({"code":"SLOW","msg":"wait 1s"})", {{"Retry-After", "5"}}) == std::chrono::seconds(5));
+  CHECK(wait(429, "Retry in 120 seconds", {}) == std::chrono::seconds(120));
+  CHECK(!wait(429, R"({"detail":"Retry in 120 seconds"})", {}));
+  CHECK(!wait(429, "{}", {{"Retry-After", "5 seconds"}}));
   auto ordering = std::make_shared<Script>();
   ordering->add(401, R"({"code":"SLOW"})", {{"Retry-After", "9"}});
   const auto slow = forms_client(ordering)->place(buy());
@@ -1081,9 +1084,11 @@ TEST_CASE("a throttled reply states its wait in a header its message or by its r
   auto script = std::make_shared<Script>();
   const auto now = std::chrono::duration_cast<std::chrono::seconds>(script->now_.time_since_epoch()).count();
   script->add(429, "{}", {{"X-RateLimit-Reset", std::to_string(now + 30)}});
+  script->add(429, R"({"msg":"wait 2 minutes"})", {{"X-RateLimit-Reset", std::to_string(now + 30)}});
   const auto result = strict_client(script)->quote(us("AAPL"));
   REQUIRE(!result);
   CHECK(result.error().retry_after_ == std::chrono::seconds(30));
+  CHECK(strict_client(script)->quote(us("AAPL")).error().retry_after_ == std::chrono::seconds(120));
 }
 
 TEST_CASE("a throttled order reply holds its host's budget for the wait only where the spec paces it", "[replies]") {
@@ -1343,7 +1348,7 @@ TEST_CASE("a header flag pages on with what it carries and ends only on a last f
   CHECK(other_flag.value().orders_.size() == 1);
 }
 
-TEST_CASE("a cursor pages on in place of the request field and ends on a flag a cap or a repeat", "[pages]") {
+TEST_CASE("a cursor pages on in place of the request field as text and ends on a flag a cap or a repeat", "[pages]") {
   auto script = std::make_shared<Script>();
   auto client = sample_client(script);
   const auto more = [](const char* next) {
@@ -1370,6 +1375,12 @@ TEST_CASE("a cursor pages on in place of the request field and ends on a flag a 
     REQUIRE(incomplete(listed));
     CHECK(listed.error().message_.find("not a text") != std::string::npos);
   }
+  script->add(200, page({row("1", "AAPL")}, R"("more":"Y","next":5,)"));
+  const auto number = client->order_history(day, day);
+  REQUIRE(!number);
+  CHECK(number.error().message_.find("cursor is not a text") != std::string::npos);
+  script->add(200, page({}, R"("more":"N","next":5,)"));
+  CHECK(client->order_history(day, day));
 }
 
 TEST_CASE("pages count up past a page flag to a short page", "[pages]") {
@@ -1392,7 +1403,9 @@ TEST_CASE("pages count up past a page flag to a short page", "[pages]") {
   CHECK(script->sent_[1].target_.find("page=2") != std::string::npos);
 }
 
-TEST_CASE("bars go back from the oldest row only when asked and keep the newest", "[pages]") {
+TEST_CASE(
+  "bars go back from the oldest row only when asked keep the newest and fail a row at the bound sent", "[pages]"
+) {
   auto script = std::make_shared<Script>();
   auto client = strict_client(script);
   const auto at = epoch_ms(script->now_);
@@ -1422,6 +1435,16 @@ TEST_CASE("bars go back from the oldest row only when asked and keep the newest"
   CHECK(script->sent_[2].target_.find("to=2026-03-02T15%3A46%3A58Z") != std::string::npos);
   CHECK(outcome(client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 6))) == SendOutcome::REFUSED_LOCALLY);
   CHECK(script->sent_.size() == 3);
+  auto bounded = bars_of(atl::BarInterval::ONE_MINUTE, 1);
+  bounded.before_ = script->now_ - std::chrono::milliseconds(118500);
+  script->add(200, rows({2, 3}));
+  CHECK(!client->bars(bounded));
+  script->add(
+    200,
+    R"({"rows":[{"t":)" + std::to_string(at - 1000) +
+      R"(,"s":"AAPL","o":"1","h":"2","l":"1","c":"2","v":"5","cur":"USD"}]})"
+  );
+  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
 }
 
 TEST_CASE("bars always page back and stop at the day asked and a short page ends a listing", "[pages]") {

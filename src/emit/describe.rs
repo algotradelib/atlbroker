@@ -303,6 +303,7 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
             ("last_other_", p.last_other),
             ("always_", p.always),
             ("partial_", p.partial),
+            ("text_cursor_", p.text_cursor),
         ] {
             if set {
                 o.line(&format!("{at}.paging_->{flag} = true;"));
@@ -346,6 +347,7 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         (c.close_stamp, "close_stamp_"),
         (c.drop_in_progress, "drop_in_progress_"),
         (c.drop_later, "drop_later_"),
+        (c.later_fails, "later_fails_"),
         (c.rows_null, "rows_null_"),
         (c.checks.exact, "exact_decimals_"),
         (c.never_adjusted, "never_adjusted_"),

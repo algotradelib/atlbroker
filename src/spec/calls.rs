@@ -107,8 +107,10 @@ pub struct Call {
     /// Bars: `stamp = "close"`, `in_progress = "dropped"`, `adjusted = false`, `order = "newest first"`.
     pub close_stamp: bool,
     pub drop_in_progress: bool,
-    /// Bars: `later = "dropped"`, a row stamped after the asked `before`, or the call's time, is left out.
+    /// Bars: `later = "dropped"`, a row stamped after the asked `before`, or the call's time, is left out;
+    /// `later = "fails"`, a row at or after the time a page's request sends fails the read.
     pub drop_later: bool,
+    pub later_fails: bool,
     pub never_adjusted: bool,
     pub newest_first: bool,
     /// Rows left out.
@@ -330,6 +332,7 @@ impl Reader<'_> {
             close_stamp: false,
             drop_in_progress: false,
             drop_later: false,
+            later_fails: false,
             never_adjusted: false,
             newest_first: false,
             skip: None,
@@ -577,7 +580,10 @@ impl Reader<'_> {
                     let (choices, flag): (&[&str], &mut bool) = match e.key.as_str() {
                         "stamp" => (&["open", "close"], &mut call.close_stamp),
                         "in_progress" => (&["dropped"], &mut call.drop_in_progress),
-                        "later" => (&["dropped"], &mut call.drop_later),
+                        "later" if matches!(&e.value.kind, Kind::Str(s) if s == "fails") => {
+                            (&["fails"], &mut call.later_fails)
+                        }
+                        "later" => (&["dropped", "fails"], &mut call.drop_later),
                         _ => (&["newest first"], &mut call.newest_first),
                     };
                     match self.str_of(&e.value, &what) {

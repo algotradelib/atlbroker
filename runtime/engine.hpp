@@ -305,6 +305,8 @@ struct Paging {
   bool always_{false};
   /** @brief Where the next page cannot be asked for, the bars so far, with the last cursor. */
   bool partial_{false};
+  /** @brief A carried body field that is not a JSON string, null or absent fails a read that goes on. */
+  bool text_cursor_{false};
 };
 
 /** @brief What a call reads when a row pick finds no row. */
@@ -350,8 +352,9 @@ struct Call {
   /** @brief Bars: stamped at the close, the forming bar dropped, never adjusted, rows newest first. */
   bool close_stamp_{false};
   bool drop_in_progress_{false};
-  /** @brief Bars: a row stamped after the asked `before`, or now, is dropped. */
+  /** @brief Bars: a row stamped after the asked `before`, or now, is dropped; or one at or after a page's sent bound fails. */
   bool drop_later_{false};
+  bool later_fails_{false};
   bool never_adjusted_{false};
   bool newest_first_{false};
   /** @brief Rows left out, and the only rows read. */
@@ -1624,6 +1627,9 @@ public:
           throw std::runtime_error("the bars are not newest first");
         }
         older = at;
+        if (call.later_fails_ && sent_before_ && *at >= *sent_before_) {
+          throw std::runtime_error("a bar is at or after the time asked before");
+        }
         const auto end = call.close_stamp_ ? *at : *at + length;
         if ((call.drop_in_progress_ && end > now_()) || (call.drop_later_ && *at > latest)) {
           return false;
@@ -2322,6 +2328,13 @@ private:
             *at += std::chrono::milliseconds(piece.offset_);
             got = format_time(*at, piece.format_, piece.pattern_, offset(*at));
           }
+          // The latest instant sent for `before` bounds the page.
+          if (piece.name_ == Name::BEFORE && got && !dry) {
+            const auto sent = moment(parse_time(*got, piece.format_, piece.pattern_), true);
+            if (sent && (!sent_before_ || *sent > *sent_before_)) {
+              sent_before_ = sent;
+            }
+          }
           break;
         }
         case Name::FROM:
@@ -2406,6 +2419,9 @@ private:
     const Call& call, const Values& values, const std::vector<std::pair<std::string, std::string>>& extra,
     bool dry = false
   ) const {
+    if (!dry) {
+      sent_before_.reset();
+    }
     Request request;
     request.method_ = call.method_;
     std::string base;
@@ -2679,39 +2695,51 @@ private:
 
   /** The wait a throttled reply states in its header, or the one its `rate_limited` reply has. */
   std::optional<std::chrono::seconds> wait(const Reply& reply) const {
+    // A header's wait is a whole number, not below zero, or it is none.
     std::optional<long long> header;
-    if (!spec_->retry_.empty()) {
-      if (const auto stated = reply.text(spec_->retry_, true)) {
-        try {
-          auto seconds = std::stoll(*stated);
-          if (spec_->retry_at_) {
-            const auto now = std::chrono::duration_cast<std::chrono::seconds>(now_().time_since_epoch()).count();
-            seconds = std::max<long long>(1, seconds - now);
-          }
-          if (!spec_->retry_unless_zero_) {
-            return std::chrono::seconds(seconds);
-          }
-          if (seconds > 0) {
-            header = std::min(seconds, day_seconds);
-          }
-        } catch (const std::exception&) {
-        }
+    const auto written = spec_->retry_.empty() ? std::nullopt : reply.text(spec_->retry_, true);
+    long long seconds = -1;
+    if (written) {
+      const auto parsed = std::from_chars(written->data(), written->data() + written->size(), seconds);
+      seconds = parsed.ec == std::errc{} && parsed.ptr == written->data() + written->size() ? seconds : -1;
+    }
+    if (seconds >= 0) {
+      if (spec_->retry_at_) {
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(now_().time_since_epoch()).count();
+        seconds = std::max<long long>(1, seconds - now);
+      }
+      if (!spec_->retry_unless_zero_) {
+        header = seconds;
+      } else if (seconds > 0) {
+        header = std::min(seconds, day_seconds);
       }
     }
     for (std::size_t index = 0; index < spec_->rate_limited_.size(); ++index) {
       if (!holds(spec_->rate_limited_[index], reply)) {
         continue;
       }
-      const auto said = spec_->stated_[index] ? reply.text(spec_->message_) : std::nullopt;
-      const auto longest = std::max(header.value_or(0), said ? stated_wait(*said) : 0);
-      if (longest > 0) {
-        return std::chrono::seconds(longest);
+      const auto message = spec_->stated_[index] ? stated_wait(said(reply)) : 0;
+      if (header || message > 0) {
+        return std::chrono::seconds(std::max(header.value_or(0), message));
       }
       if (spec_->waits_[index] > 0) {
         return std::chrono::seconds(spec_->waits_[index]);
       }
     }
     return header ? std::optional<std::chrono::seconds>(*header) : std::nullopt;
+  }
+
+  /** The reply's message, or its whole body where the message's object is not in it. */
+  std::string said(const Reply& reply) const {
+    const auto dot = spec_->message_.rfind('.');
+    const json::value* object = reply.root();
+    if (dot != std::string::npos) {
+      find(reply.root(), std::string_view(spec_->message_).substr(0, dot), object);
+    }
+    if (object == nullptr || !object->is_object()) {
+      return std::string(reply.http_.body());
+    }
+    return reply.text(spec_->message_).value_or("");
   }
 
   /** Holds the call's host's budget for the wait of a rate-limited reply the spec paces. */
@@ -3437,6 +3465,7 @@ private:
       }
       std::vector<std::pair<std::string, std::string>> next;
       bool complete = paging != nullptr && !paging->carry_.empty();
+      bool malformed = false;
       // A numbered page with no carry is followed by the next number.
       const bool numbered = paging != nullptr && paging->carry_.empty() &&
         std::any_of(paging->request_.begin(), paging->request_.end(), [](const PageField& field) {
@@ -3449,6 +3478,10 @@ private:
           find(&items.back(), std::string_view(carry.from_).substr(5), last);
         }
         auto got = row ? (last == nullptr ? std::nullopt : text_of(*last)) : reply.text(carry.from_, true);
+        const json::value* field = nullptr;
+        malformed = malformed ||
+          (paging->text_cursor_ && !row && find(reply.root(), carry.from_, field) == Found::VALUE &&
+            !field->is_null() && (!field->is_string() || fraction(*field)));
         if (got && !got->empty()) {
           next.emplace_back(carry.field_, std::move(*got));
         } else {
@@ -3463,6 +3496,15 @@ private:
         (paging->partial_ && taken == 0)
       ) {
         return cursor;
+      }
+      // A page that ends the listing is not failed by its cursor.
+      const auto unreadable = [&] {
+        if (malformed) {
+          throw std::runtime_error("the reply's cursor is not a text");
+        }
+      };
+      if (!paging->more_) {
+        unreadable();
       }
       if (paging->more_) {
         if (reply.absent(paging->more_->path_)) {
@@ -3481,6 +3523,7 @@ private:
         if (in(paging->last_) || (paging->last_other_ && !in(paging->more_))) {
           return cursor;
         }
+        unreadable();
         if (!in(paging->more_)) {
           throw incomplete("the page flag says `" + *flag + "`");
         }
@@ -3542,6 +3585,8 @@ private:
   std::map<std::string, std::unique_ptr<atl::network::RateLimitController>> pacers_;
   /** @brief The values of the call last sent, which row picks read. */
   Values current_;
+  /** @brief The instant the last request sent for `before`, as sent, its clock fallback included. */
+  mutable std::optional<std::chrono::system_clock::time_point> sent_before_;
 };
 
 } // namespace engine

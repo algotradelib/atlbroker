@@ -48,6 +48,8 @@ pub struct Paging {
     pub always: bool,
     /// `ends = "partial"`: where the next page cannot be asked for, the bars so far, with the last cursor.
     pub partial: bool,
+    /// `cursor = "text"`: a carried body field that is not a JSON string, null or absent fails a read that goes on.
+    pub text_cursor: bool,
 }
 
 impl Reader<'_> {
@@ -70,6 +72,7 @@ impl Reader<'_> {
                 "before",
                 "always",
                 "ends",
+                "cursor",
             ];
             let Some(items) = self.table(&e.value, &path, KEYS) else {
                 continue;
@@ -89,6 +92,7 @@ impl Reader<'_> {
                 back: None,
                 always: false,
                 partial: false,
+                text_cursor: false,
             };
             let mut absent_span = None;
             for i in items {
@@ -99,6 +103,10 @@ impl Reader<'_> {
                     "last" if matches!(&i.value.kind, Kind::Str(s) if s == "other") => p.last_other = true,
                     "last" => p.last = self.flag(&i.value, &what),
                     "always" => p.always = matches!(i.value.kind, Kind::Bool(true)),
+                    "cursor" => match self.str_of(&i.value, &what) {
+                        Some("text") => p.text_cursor = true,
+                        _ => self.error(Code::BadValue, format!("{what} is \"text\""), i.value.span, "here"),
+                    },
                     "ends" => match self.str_of(&i.value, &what) {
                         Some("partial") => p.partial = true,
                         Some(other) => self.error(

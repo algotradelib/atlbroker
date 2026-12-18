@@ -474,6 +474,18 @@ fn statuses(p: &Pred, env: &str, default: (u16, u16)) -> Vec<(u16, u16)> {
     if stated.is_empty() { vec![default] } else { stated }
 }
 
+/// Whether a text is a UUID in its 36-character form.
+fn uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.chars().enumerate().all(|(i, c)| {
+            if [8, 13, 18, 23].contains(&i) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
 /// Whether one reply in `env` could match both: no condition on the same field keeps them apart.
 /// A success is a 2xx reply whatever `ok` says, and a condition with no value in `env` keeps nothing apart.
 pub fn may_overlap(ok: &Pred, refusal: &Pred, env: &str, field_of: &dyn Fn(&str) -> String) -> bool {
@@ -508,8 +520,14 @@ pub fn may_overlap(ok: &Pred, refusal: &Pred, env: &str, field_of: &dyn Fn(&str)
             if ys.iter().any(|l| matches!(l, Lit::Is(_))) {
                 continue;
             }
-            // A value is never absent or an object.
-            if !xs.any(|l| matches!(l, Lit::Is(k) if k == "text") || ys.contains(&l)) {
+            // A value is never absent or an object, and holds `natural` or `uuid` where it has their form.
+            let kind_holds = |x: &Lit, y: &Lit| match (x, y) {
+                (Lit::Is(k), Lit::Json(n)) if k == "natural" => n.parse::<i64>().is_ok_and(|n| n >= 0),
+                (Lit::Is(k), Lit::Text(t)) if k == "uuid" => uuid(t),
+                (Lit::Is(k), _) => k == "text",
+                _ => false,
+            };
+            if !xs.any(|l| ys.contains(&l) || ys.iter().any(|y| kind_holds(l, y))) {
                 return false;
             }
         }
@@ -530,6 +548,14 @@ mod tests {
         assert_eq!(codes(&text), [Code::OverlappingOutcomes]);
         let text = sample_with("status = 400, code = [\"E1001\"]", "status = 200, result = \"1\"");
         assert!(codes(&text).is_empty());
+        let kind = sample_with("status = 400, code = [\"E1001\"]", "status = 200, result = 7").replace(
+            "[place]\n",
+            "[place]\nok = { result = { is = [\"natural\", \"uuid\"] } }\n",
+        );
+        assert_eq!(codes(&kind), [Code::OverlappingOutcomes]);
+        assert!(codes(&kind.replace("result = 7", "result = -7")).is_empty());
+        let uuid = kind.replace("result = 7", "result = \"0b9a4f3c-1d2e-4f5a-8b6c-7d8e9f0a1b2c\"");
+        assert_eq!(codes(&uuid), [Code::OverlappingOutcomes]);
     }
 
     #[test]

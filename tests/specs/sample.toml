@@ -53,6 +53,7 @@ carry = { "headers.next-key" = "headers.next-key" }
 more = { "data.more" = ["Y"] }
 last = { "data.more" = ["N"] }
 carry = { cursor = "data.next" }
+cursor = "text"
 full_page = 50
 max_pages = 3
 

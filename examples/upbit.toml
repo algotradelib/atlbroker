@@ -55,7 +55,7 @@ no_match = "fail"
 request = { markets = "{symbol}" }
 response."[last market={symbol}]" = { market = "symbol", trade_price = "price", trade_timestamp = "time epoch ms" }
 
-# Upbit's to is exclusive, so the newest bar asked for is sent one second on; a page is always 200.
+# Upbit's to is exclusive, so the newest bar asked for is sent one second on, and a bar at or after it fails the page; a page is always 200.
 [bars]
 doc = "분(Minute) 캔들 조회"
 method = "GET"
@@ -66,6 +66,7 @@ paging = "candles"
 response = { market = "symbol required", candle_date_time_utc = "time YYYY-MM-DDTHH:mm:ss", opening_price = "open", high_price = "high", low_price = "low", trade_price = "close", candle_acc_trade_volume = "volume", candle_acc_trade_price = "traded_value" }
 order = "newest first"
 in_progress = "dropped"
+later = "fails"
 adjusted = false
 
 [bars."1d"]

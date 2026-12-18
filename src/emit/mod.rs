@@ -47,6 +47,7 @@ pub fn generate(spec: &Spec, options: &Options) -> String {
         "algorithm",
         "array",
         "cctype",
+        "charconv",
         "chrono",
         "cstddef",
         "cstdio",

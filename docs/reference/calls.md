@@ -42,7 +42,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `signed` | `false` for a public call that [`[signing]`](spec-file.md#signing) leaves unsigned |
 | `stamp` | bars: `open` or `close`, the time a bar is stamped at; `open` by default |
 | `in_progress` | bars: `dropped` leaves out a bar whose period has not ended |
-| `later` | bars: `dropped` leaves out a bar stamped after the asked `before`, or after the call's time without one |
+| `later` | bars: `dropped` leaves out a bar stamped after the asked `before`, or after the call's time without one; `fails` fails a page with a bar at or after the `before` its request sends, as sent, its clock fallback included, the latest where it sends several |
 | `adjusted` | bars: `false` where the broker never adjusts them, whatever is asked |
 | `order` | bars: `newest first`, or the read fails, each row checked before any is dropped |
 | `skip` | bars, holdings and the two listings: rows left out, by their fields, as `{ date = "" }`, and by a `compare` as in `status`; skipped rows still count toward a full page |
