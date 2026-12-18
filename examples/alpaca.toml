@@ -67,9 +67,11 @@ method = "GET"
 path = "/v2/stocks/{symbol}/bars"
 paging = "page_token"
 request = { symbol = "{symbol}", timeframe = "{interval}", feed = "iex", adjustment = "{adjusted}", sort = "desc", start = "2015-01-01T00:00:00Z", end = "{before + 1s RFC 3339 or now}", limit = "{count + 1 max 10000}" }
-response.bars = { t = "time RFC 3339", o = "open", h = "high", l = "low", c = "close", v = "volume" }
+response.bars = { t = "time RFC 3339", o = "open optional", h = "high", l = "low", c = "close", v = "volume" }
 order = "newest first"
 in_progress = "dropped"
+later = "dropped"
+rows = "optional or null"
 max_count = 9999
 
 [holdings]
@@ -90,6 +92,7 @@ path = "/v2/assets/{symbol_or_asset_id}"
 request = { symbol_or_asset_id = "{symbol}" }
 response = { symbol = "symbol", name = ["name", "english_name"], exchange = "segment" }
 constant = { listing = "active" }
+require = { symbol = "{symbol}", class = "us_equity", status = "active", tradable = true, exchange = ["AMEX", "ARCA", "BATS", "NYSE", "NASDAQ", "NYSEARCA", "TXSE"] }
 
 [place]
 doc = "Create an Order"
@@ -104,8 +107,8 @@ refuse = ["gtc", "ioc", "fok"]
 # Refusals seen on the paper host; 401 is the gateway's, before any route.
 [place.refused]
 gateway = { status = 401, as = "authentication" }
-forbidden = { status = 403, code = ["40310000"] }
-unprocessable = { status = 422, code = ["42210000"] }
+forbidden = { status = 403, code = [40310000] }
+unprocessable = { status = 422, code = [42210000] }
 
 # Reads before an order, as the built-in makes them; a mismatched or missing field is a failed require.
 [place.before.asset]
@@ -140,7 +143,7 @@ ok = { status = "2xx", body = "any" }
 
 [cancel.refused]
 gateway = { status = 401, as = "authentication" }
-not_cancelable = { status = 422, code = ["42210000"] }
+not_cancelable = { status = 422, code = [42210000] }
 
 [working_orders]
 doc = "Get All Orders"

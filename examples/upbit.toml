@@ -37,9 +37,9 @@ ok = { status = "2xx" }
 code = "error.name"
 message = "error.message"
 unauthorized = [{ status = 401, code = ["invalid_query_payload", "jwt_verification", "expired_access_key", "no_authorization_ip", "no_authorization_token", "out_of_scope"] }, { status = 403, code = ["out_of_scope"] }]
-# 418 is a ban for its stated wait, 60 seconds when none is stated; after an order too, every request waits.
-rate_limited = [{ status = 429, wait = 1, pace = true }, { status = 418, wait = 60, pace = true }]
-retry_after = "headers.Retry-After"
+# 418 is a ban for the longer wait its header or message states, 60 seconds when neither does; after an order too, every request waits.
+rate_limited = [{ status = 429, wait = 1, pace = true }, { status = 418, wait = 60, pace = true, stated = "message" }]
+retry_after = "headers.Retry-After unless 0"
 
 # An order is named by its uuid, never reused.
 [orders]
@@ -107,6 +107,7 @@ method = "POST"
 path = "/v1/orders"
 request = { market = "{symbol}", side = "{side}", volume = "{quantity}", price = "{price?}", ord_type = "{order_type}", time_in_force = { limit = "{time_in_force}" }, smp_type = "cancel_taker" }
 response = { uuid = "order_id" }
+ok = { status = "2xx", uuid = { is = "uuid" } }
 decimals = { quantity = 8 }
 on_tick = true
 total = ["5000", "1000000000"]

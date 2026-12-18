@@ -41,6 +41,16 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
             "here",
         );
     }
+    if let Some(p) = spec.envelope.rate_limited.iter().find(|p| p.stated)
+        && spec.envelope.message.is_none()
+    {
+        err(
+            Code::MissingKey,
+            "`stated = \"message\"` reads [response] message, which the spec does not give".into(),
+            p.span,
+            "here",
+        );
+    }
     let cases = spec.calls.iter().flat_map(|c| &c.cases);
     let before = spec.calls.iter().flat_map(|c| c.before.iter().map(|b| &b.call));
     for call in spec.token.iter().chain(&spec.calls).chain(cases).chain(before) {

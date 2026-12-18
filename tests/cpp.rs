@@ -159,7 +159,7 @@ fn generated_headers() {
         &sample,
         &["--cmdatl", "--namespace", "sample_cmdatl"],
     );
-    // What a placement takes and what a listing reads, and a token reply with its own success.
+    // What a placement takes and what a listing reads, a token reply with its own success, and replies that are objects.
     let mut variant = edit(&sample, "name = \"sample\"", "name = \"variant\"");
     for (from, to) in [
         (
@@ -175,6 +175,7 @@ fn generated_headers() {
             "last = \"other\"\n",
         ),
         ("[token]\n", "[token]\nok = { error = { is = \"absent\" } }\n"),
+        ("[response]\n", "[response]\nobject = true\n"),
     ] {
         variant = edit(&variant, from, to);
     }
@@ -215,7 +216,7 @@ fn generated_headers() {
     );
     jwt.push_str("\n[signing]\nscheme = \"jwt-hs512\"\nkey = \"{login.secret}\"\naccess = \"{login.key}\"\n");
     generate(&out, "jwt", &jwt, &[]);
-    // Reads before placing, a code cut from the message, bars back to the day asked, and short pages.
+    // Reads before placing and an instrument's require, a code cut from the message, bars back to the day asked, and short pages.
     let mut ahead = edit(&forms, "name = \"forms\"", "name = \"ahead\"");
     ahead = edit(&ahead, "max_pages = 3\n", "max_pages = 3\npage_size = 2\n");
     ahead = edit(&ahead, "code = \"code\"\n", "code = \"msg [2000]({}:*)\"\n");
@@ -230,6 +231,11 @@ fn generated_headers() {
         "[place.before.asset]\nmethod = \"GET\"\npath = \"/assets/{code}\"\nrequest = { code = \"{symbol}\" }\nmissing = \"instrument_not_listed\"\nrequire = { symbol = \"{symbol}\", tradable = true, exchange = [\"NYSE\", \"NASDAQ\"] }\n\n\
          [place.before.position]\nmethod = \"GET\"\nside = \"sell\"\npath = \"/positions/{code}\"\nrequest = { code = \"{symbol}\" }\nmissing = \"no_position\"\nrequire = { side = \"long\", qty = \">= {quantity}\" }\n\n\
          [place.before.clock]\nmethod = \"GET\"\npath = \"/clock\"\nrequest = { markets = \"XNYS\" }\nrequire = { \"clocks[market.mic=XNYS].phase\" = \"core\" }\nas = \"cancelled\"\n\n[cancel]\n",
+    );
+    ahead = section(
+        &ahead,
+        "instrument",
+        "[instrument]\nmethod = \"GET\"\npath = \"/assets/{code}\"\nrequest = { code = \"{symbol}\" }\nresponse = { symbol = \"symbol\", name = \"name\" }\nrequire = { symbol = \"{symbol}\", tradable = true, exchange = [\"NYSE\", \"NASDAQ\"] }\n\n",
     );
     generate(&out, "ahead", &ahead, &[]);
     cmake("generated", &root().join("tests/generated"), &out, &prefix);

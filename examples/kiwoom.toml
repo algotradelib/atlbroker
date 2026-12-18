@@ -25,11 +25,11 @@ rest = { real = "https://api.kiwoom.com", demo = "https://mockapi.kiwoom.com" }
 authorization = "Bearer {token}"
 
 [response]
-ok = { return_code = [0, { is = "absent" }] }
+ok = { return_code = [0, "0", { is = "absent" }] }
 code = ["return_msg [2000]({}:*)", "return_code"]
 message = "return_msg"
-unauthorized = { return_code = ["8005", "8010"] }
-rate_limited = [{ return_code = ["1700", "1701", "1702", "1687"], wait = 1 }, { status = 429, wait = 1 }]
+unauthorized = { return_code = ["8005", 8005, "8010", 8010] }
+rate_limited = [{ return_code = ["1700", 1700, "1701", 1701, "1702", 1702, "1687", 1687], wait = 1 }, { status = 429, wait = 1 }]
 
 # The order replies carry no stk_cd, so the symbol is the one sent.
 [orders]
@@ -57,7 +57,7 @@ method = "POST"
 path = "/oauth2/token"
 request = { grant_type = "client_credentials", appkey = "{login.appkey}", secretkey = "{login.secretkey}" }
 response = { token = "token", expires_dt = "expires_at YYYYMMDDHHmmss required" }
-ok = { return_code = 0 }
+ok = { return_code = [0, "0"] }
 
 [quote]
 doc = "ka10007"
@@ -122,14 +122,15 @@ headers = { api-id = { buy = "kt10000", sell = "kt10001" } }
 request = { dmst_stex_tp = "{venue}", stk_cd = "{symbol}", ord_qty = "{quantity}", ord_uv = "{price or ''}", trde_tp = "{order_type}", cond_uv = "" }
 response = { ord_no = "order_id" }
 decimals = { quantity = 0, price = 0 }
+exact_decimals = true
 
 # return_code 20 states the refusal's code in return_msg as [2000](CODE:text).
 [place.refused]
-declined = { status = 200, return_code = 20, code = { demo = ["800033", "RC4057", "RC4058"], real = ["571445"] }, acknowledgement = { ord_no = "", cncl_qty = "0", mdfy_qty = "0" } }
-throttled = { status = "2xx", return_code = ["1700", "1701", "1702", "1687"], as = "rate limit" }
+declined = { status = 200, return_code = [20, "20"], code = { demo = ["800033", "RC4057", "RC4058"], real = ["571445"] }, acknowledgement = { ord_no = "", cncl_qty = "0", mdfy_qty = "0" } }
+throttled = { status = "2xx", return_code = ["1700", 1700, "1701", 1701, "1702", 1702, "1687", 1687], as = "rate limit" }
 too_many = { status = 429, as = "rate limit" }
-login = { status = "2xx", return_code = ["1512", "1513", "1514", "1515", "1516", "8001", "8002", "8003", "8005", "8006", "8009", "8010", "8011", "8012", "8015", "8016", "8020", "8030", "8031", "8040", "8050", "8103"], as = "authentication" }
-invalid = { status = "2xx", return_code = ["1501", "1504", "1505", "1511", "1517", "1901", "1902", "1903", "8104", "8200"] }
+login = { status = "2xx", return_code = ["1512", 1512, "1513", 1513, "1514", 1514, "1515", 1515, "1516", 1516, "8001", 8001, "8002", 8002, "8003", 8003, "8005", 8005, "8006", 8006, "8009", 8009, "8010", 8010, "8011", 8011, "8012", 8012, "8015", 8015, "8016", 8016, "8020", 8020, "8030", 8030, "8031", 8031, "8040", 8040, "8050", 8050, "8103", 8103], as = "authentication" }
+invalid = { status = "2xx", return_code = ["1501", 1501, "1504", 1504, "1505", 1505, "1511", 1511, "1517", 1517, "1901", 1901, "1902", 1902, "1903", 1903, "8104", 8104, "8200", 8200] }
 
 [cancel]
 doc = "kt10003"
@@ -141,11 +142,11 @@ request = { dmst_stex_tp = "{venue}", orig_ord_no = "{order_id}", stk_cd = "{sym
 response = { ord_no = "order_id" }
 
 [cancel.refused]
-declined = { status = 200, return_code = 20, code = { demo = ["RC4033"], real = ["506550"] }, acknowledgement = { ord_no = "", cncl_qty = "0", mdfy_qty = "0" } }
-throttled = { status = "2xx", return_code = ["1700", "1701", "1702", "1687"], as = "rate limit" }
+declined = { status = 200, return_code = [20, "20"], code = { demo = ["RC4033"], real = ["506550"] }, acknowledgement = { ord_no = "", cncl_qty = "0", mdfy_qty = "0" } }
+throttled = { status = "2xx", return_code = ["1700", 1700, "1701", 1701, "1702", 1702, "1687", 1687], as = "rate limit" }
 too_many = { status = 429, as = "rate limit" }
-login = { status = "2xx", return_code = ["1512", "1513", "1514", "1515", "1516", "8001", "8002", "8003", "8005", "8006", "8009", "8010", "8011", "8012", "8015", "8016", "8020", "8030", "8031", "8040", "8050", "8103"], as = "authentication" }
-invalid = { status = "2xx", return_code = ["1501", "1504", "1505", "1511", "1517", "1901", "1902", "1903", "8104", "8200"] }
+login = { status = "2xx", return_code = ["1512", 1512, "1513", 1513, "1514", 1514, "1515", 1515, "1516", 1516, "8001", 8001, "8002", 8002, "8003", 8003, "8005", 8005, "8006", 8006, "8009", 8009, "8010", 8010, "8011", 8011, "8012", 8012, "8015", 8015, "8016", 8016, "8020", 8020, "8030", 8030, "8031", 8031, "8040", 8040, "8050", 8050, "8103", 8103], as = "authentication" }
+invalid = { status = "2xx", return_code = ["1501", 1501, "1504", 1504, "1505", 1505, "1511", 1511, "1517", 1517, "1901", 1901, "1902", 1902, "1903", 1903, "8104", 8104, "8200", 8200] }
 
 [working_orders]
 doc = "ka10075"

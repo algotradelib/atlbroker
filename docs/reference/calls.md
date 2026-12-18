@@ -42,6 +42,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `signed` | `false` for a public call that [`[signing]`](spec-file.md#signing) leaves unsigned |
 | `stamp` | bars: `open` or `close`, the time a bar is stamped at; `open` by default |
 | `in_progress` | bars: `dropped` leaves out a bar whose period has not ended |
+| `later` | bars: `dropped` leaves out a bar stamped after the asked `before`, or after the call's time without one |
 | `adjusted` | bars: `false` where the broker never adjusts them, whatever is asked |
 | `order` | bars: `newest first`, or the read fails, each row checked before any is dropped |
 | `skip` | bars, holdings and the two listings: rows left out, by their fields, as `{ date = "" }`, and by a `compare` as in `status`; skipped rows still count toward a full page |
@@ -49,7 +50,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `unique` | the same calls: a word no two rows may share, as `"symbol"`, or `"reference"`, the order's reference; a repeat fails the read, checked on every row before `skip` and `keep` |
 | `require` | the same calls: conditions, or a list of them, one of which every row must hold, before `skip` and `keep`; a row holding none fails the read |
 | `fail` | the same calls: conditions, or a list of them, that fail the read where a kept row holds one, as `{ side = "short" }` |
-| `rows` | the same calls: `"optional"`, a reply without its rows is an empty page |
+| `rows` | the same calls: `"optional"`, a reply without its rows is an empty page; `"optional or null"`, rows that are null too |
 | `status` | the two listings: rules for a listed order's status, the first that holds giving it, as `[{ cncl_yn = "Y", is = "canceled" }, { compare = "filled > 0", is = "partially filled" }, { read = "acpt_tp" }]`; a rule's row conditions and its `compare`, of number words or 0 with `=`, `<` or `>`, must all hold; `is` is the status, and `read` the word a field's table gives it, a code the table lacks going on to the next rule; no rule holding is unknown |
 | `max_count` | bars: the most a query asks for without paging through; more is refused before sending |
 | `max_days` | order history: the most dates one request covers; a longer range is refused before sending, and with one date a time alone is dated by it |
@@ -58,6 +59,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `average` | the two listings: where no `average_price` is read, the average is `filled_amount` over `filled` to this many decimals, as `8`; the filled amount then counts only where something is filled and it is not below zero |
 | `sellable` | holdings: `"whole holding"` states that the `sellable` word covers every share held; otherwise the basis is unestablished; resting sells are deducted where the call reads `sellable` |
 | `decimals` | place: the most decimals of `quantity` and `price`, as `{ quantity = 8 }` |
+| `exact_decimals` | place: `true`, `decimals` counts the decimals as written, so `70000.0` has one |
 | `on_tick` | place: `true`, a price off `[market]`'s `price_rule` is refused |
 | `total` | place: the least and most price times quantity, `["5000", "1000000000"]` |
 | `refuse` | place: orders refused, each a list of words they hold (side, order type, time in force, venue), as `["market buy", "market day NXT"]`; it may differ by environment |
@@ -83,11 +85,14 @@ require = { symbol = "{symbol}", side = "long", qty_available = ">= {quantity}" 
 | --- | --- |
 | `side` | made for this side only |
 | `missing` | a 404 is this refusal |
-| `require` | reply paths and the texts they may hold, `true` or `false`, `"{symbol}"`, or `">= {quantity}"`, a number not below the quantity |
+| `require` | reply paths and the values they may hold, each a JSON string, number or boolean as written, `"{symbol}"`, or `">= {quantity}"`, a number not below the quantity |
 | `as` | `"cancelled"`: a failed require is `CANCELLED`, an order a runner may offer again |
 
 The reads go in order, after the order's own checks and before it is sent.
 A read that fails, or a reply that does not hold, refuses the order unsent; a failed require is named `NAME_refused`.
+
+`[instrument]` takes `require` too, with no quantity.
+A field that is missing, empty or of another kind is `PROTOCOL` as `instrument_unreadable`, and another symbol as `instrument_mismatch`; any other value it does not hold refuses the instrument as `instrument_not_listed`.
 
 A listing the broker cannot answer completely holds `incomplete` and no other key: it makes no call, and is always reported incomplete.
 

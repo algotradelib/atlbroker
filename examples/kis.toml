@@ -143,6 +143,7 @@ headers = { tr_id = { real = { buy = "TTTC0012U", sell = "TTTC0011U" }, demo = {
 request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", PDNO = "{symbol}", ORD_DVSN = "{order_type}", ORD_QTY = "{quantity}", ORD_UNPR = "{price or 0}", EXCG_ID_DVSN_CD = { real = "{venue?}" } }
 response.output = { ODNO = "order_id", KRX_FWDG_ORD_ORGNO = "branch" }
 decimals = { quantity = 0, price = 0 }
+exact_decimals = true
 refuse = { real = ["market day NXT"], demo = ["NXT", "COMBINED"] }
 
 # Recognized by the built-in, each from its own server, in an HTTP 200 without an acknowledgement.

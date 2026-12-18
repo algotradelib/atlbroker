@@ -189,8 +189,10 @@ struct Lit {
   int low_{0};
   int high_{0};
   std::string text_;
-  /** @brief `text`, a non-empty JSON string, `absent` or `object`: the field's kind, not its text. */
+  /** @brief `text` (a non-empty JSON string), `absent`, `object`, `natural` or `uuid`: the field's kind, not its text. */
   std::string is_;
+  /** @brief The text of a JSON number or boolean, not of a string. */
+  bool json_{false};
 };
 
 inline Lit status(std::string env, int low, int high) {
@@ -199,6 +201,10 @@ inline Lit status(std::string env, int low, int high) {
 
 inline Lit equals(std::string env, std::string text) {
   return Lit{std::move(env), 0, 0, std::move(text), {}};
+}
+
+inline Lit typed(std::string env, std::string text) {
+  return Lit{std::move(env), 0, 0, std::move(text), {}, true};
 }
 
 inline Lit is(std::string kind) {
@@ -223,6 +229,15 @@ struct Ack {
   bool zero_{false};
   /** @brief A number zero is empty too, not only a text of zeros. */
   bool number_zero_{false};
+};
+
+/** @brief A reply path and its texts, or `{symbol}`, or with `at_least_` a number not below the quantity. */
+struct Require {
+  std::string path_;
+  std::vector<std::string> texts_;
+  bool at_least_{false};
+  /** @brief The JSON kind a value is: `s`tring, `n`umber or `b`oolean. */
+  char kind_{'s'};
 };
 
 /** @brief A reply that proves an order was declined. */
@@ -335,6 +350,8 @@ struct Call {
   /** @brief Bars: stamped at the close, the forming bar dropped, never adjusted, rows newest first. */
   bool close_stamp_{false};
   bool drop_in_progress_{false};
+  /** @brief Bars: a row stamped after the asked `before`, or now, is dropped. */
+  bool drop_later_{false};
   bool never_adjusted_{false};
   bool newest_first_{false};
   /** @brief Rows left out, and the only rows read. */
@@ -347,6 +364,10 @@ struct Call {
   std::vector<Pred> fail_;
   /** @brief A reply without rows is an empty page. */
   bool rows_optional_{false};
+  /** @brief Rows that are null are an empty page too. */
+  bool rows_null_{false};
+  /** @brief Instrument: what the reply's fields must hold. */
+  std::vector<Require> fields_;
   /** @brief Order history: the most dates one request covers; 0 for no limit. */
   int max_days_{0};
   /** @brief Bars: the most one request asks for without `page_through_`; 0 for no limit. */
@@ -372,6 +393,8 @@ struct Call {
   /** @brief Place: the most decimals of the quantity and of the price, -1 for any; the price on the price rule. */
   int quantity_decimals_{-1};
   int price_decimals_{-1};
+  /** @brief The decimals as written, trailing zeros included. */
+  bool exact_decimals_{false};
   bool on_tick_{false};
   /** @brief Place: the least and the most price times quantity; empty for no limit. */
   std::string least_total_;
@@ -401,12 +424,6 @@ struct Before {
   std::string side_;
   /** @brief The refusal a 404 is. */
   std::string missing_;
-  /** @brief A reply path and its texts, or `{symbol}`, or with `at_least_` a number not below the quantity. */
-  struct Require {
-    std::string path_;
-    std::vector<std::string> texts_;
-    bool at_least_{false};
-  };
   std::vector<Require> require_;
   /** @brief A failed require is `CANCELLED`: the order may be offered again. */
   bool cancelled_{false};
@@ -483,9 +500,15 @@ struct Spec {
   std::vector<long long> waits_;
   /** @brief Whether an order's reply that matches the rate-limited reply of the same index holds its host's budget. */
   std::vector<bool> paces_;
+  /** @brief Whether the rate-limited reply of the same index waits as long as its message states, where that is longer. */
+  std::vector<bool> stated_;
   /** @brief The header with the wait in seconds, or with `retry_at_` the epoch second it ends. */
   std::string retry_;
   bool retry_at_{false};
+  /** @brief A header wait of zero or less is none, and one over a day a day. */
+  bool retry_unless_zero_{false};
+  /** @brief A reply that is not a JSON object is unreadable. */
+  bool object_{false};
   std::vector<std::string> parts_;
   std::vector<std::string> separators_;
   std::vector<Table> tables_;
@@ -1053,6 +1076,95 @@ inline std::optional<std::string> text_of(const json::value& value) {
   return std::nullopt;
 }
 
+/** @brief Whether a text is a UUID in its 36-character form. */
+inline bool uuid(std::string_view id) {
+  for (std::size_t i = 0; i < id.size(); ++i) {
+    const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+    if (dash ? id[i] != '-' : !std::isxdigit(static_cast<unsigned char>(id[i]))) {
+      return false;
+    }
+  }
+  return id.size() == 36;
+}
+
+/** @brief The longest wait cap. */
+constexpr long long day_seconds = 86400;
+
+/**
+ * @brief The longest wait a message states in seconds, minutes or hours, English or Korean, at most a day; 0 for none.
+ *   Adjacent parts in descending units are one wait: `1분 30초` is 90 seconds.
+ */
+inline long long stated_wait(std::string_view text) {
+  long long longest = 0;
+  long long current = 0;
+  long long last_unit = 0;
+  std::size_t last_end = 0;
+  for (std::size_t i = 0; i < text.size();) {
+    if (!std::isdigit(static_cast<unsigned char>(text[i]))) {
+      ++i;
+      continue;
+    }
+    const auto start = i;
+    long long value = 0;
+    while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) {
+      value = std::min(value * 10 + (text[i++] - '0'), day_seconds);
+    }
+    while (i < text.size() && text[i] == ' ') {
+      ++i;
+    }
+    const auto rest = text.substr(i);
+    std::size_t length = 0;
+    const auto word = [&](std::string_view unit) {
+      if (rest.size() < unit.size()) {
+        return false;
+      }
+      for (std::size_t k = 0; k < unit.size(); ++k) {
+        if (static_cast<char>(std::tolower(static_cast<unsigned char>(rest[k]))) != unit[k]) {
+          return false;
+        }
+      }
+      const bool ascii = static_cast<unsigned char>(unit[0]) < 0x80;
+      if (ascii && unit.size() == 1 && rest.size() > 1 && std::isalpha(static_cast<unsigned char>(rest[1]))) {
+        return false;
+      }
+      length = unit.size();
+      while (ascii && length < rest.size() && std::isalpha(static_cast<unsigned char>(rest[length]))) {
+        ++length;
+      }
+      return true;
+    };
+    long long unit = 0;
+    if (word("ms") || word("milli")) {
+      unit = 0;
+    } else if (word("sec") || word("s") || word("\xEC\xB4\x88")) {
+      unit = 1;
+    } else if (word("min") || word("m") || word("\xEB\xB6\x84")) {
+      unit = 60;
+    } else if (word("hour") || word("hr") || word("h") || word("\xEC\x8B\x9C\xEA\xB0\x84")) {
+      unit = 3600;
+    }
+    if (unit == 0) {
+      continue;
+    }
+    std::string gap;
+    for (const char ch : text.substr(last_end, start - last_end)) {
+      if (ch != ' ' && ch != ',') {
+        gap += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+      }
+    }
+    if (last_unit != 0 && unit < last_unit && (gap.empty() || gap == "and")) {
+      current = std::min(current + value * unit, day_seconds);
+    } else {
+      longest = std::max(longest, current);
+      current = std::min(value * unit, day_seconds);
+    }
+    last_unit = unit;
+    i += length;
+    last_end = i;
+  }
+  return std::max(longest, current);
+}
+
 /** @brief A number: a JSON number, or a string with spaces and leading zeros. @throws std::runtime_error. */
 inline std::optional<atl::Decimal64> number_of(const json::value& value, bool unsigned_ = false) {
   if (value.is_null()) {
@@ -1138,6 +1250,12 @@ struct Reply {
       return std::nullopt;
     }
     return text_of(*value);
+  }
+
+  /** @brief Whether a field is a JSON string. */
+  bool string(std::string_view path) const {
+    const json::value* value = nullptr;
+    return find(root(), path, value) == Found::VALUE && value->is_string() && !fraction(*value);
   }
 
   /** @brief Whether a field or a header is absent; a path through a non-object is not. */
@@ -1482,6 +1600,7 @@ public:
       const auto length = atl::bar_interval_length(query.interval_).value_or(std::chrono::hours(24));
       std::optional<std::chrono::system_clock::time_point> older;
       std::optional<std::string> currency;
+      const auto latest = query.before_.value_or(now_());
       if (call.max_count_ > 0 && query.count_ > call.max_count_ && !query.page_through_) {
         refuse("invalid_count", spec_->name_ + " gives at most " + std::to_string(call.max_count_) + " bars a request");
       }
@@ -1506,7 +1625,7 @@ public:
         }
         older = at;
         const auto end = call.close_stamp_ ? *at : *at + length;
-        if (call.drop_in_progress_ && end > now_()) {
+        if ((call.drop_in_progress_ && end > now_()) || (call.drop_later_ && *at > latest)) {
           return false;
         }
         bar.timestamp_ = *at;
@@ -1629,6 +1748,21 @@ public:
       const auto& call = chosen(spec_->instrument_, {});
       const auto http = read(call, values, {});
       const Reply reply(http);
+      auto worst = Held::YES;
+      for (const auto& require : call.fields_) {
+        worst = std::max(worst, held(require, reply.root(), id.symbol_, {}));
+      }
+      if (worst == Held::VALUE) {
+        refuse("instrument_not_listed", id.symbol_ + " is not listed and tradable at " + spec_->name_);
+      }
+      if (worst != Held::YES) {
+        auto error = atl::adapter::local_refusal(
+          worst == Held::SYMBOL ? "instrument_mismatch" : "instrument_unreadable",
+          spec_->name_ + "'s instrument reply for " + id.symbol_ + " names another symbol or leaves out a field"
+        );
+        error.category_ = atl::ErrorCategory::PROTOCOL;
+        throw Failure{std::move(error)};
+      }
       same_symbol(call, reply.root(), id.symbol_);
       atl::Instrument out;
       out.id_ = id;
@@ -2006,12 +2140,17 @@ private:
   /** The quantity and price a placement states, and its words, against the spec's limits; a refusal before sending. */
   void check_order(const Call& call, const atl::OrderRequest& order, const Values& values) const {
     const auto quantity = atl::decimal_normalized(order.quantity_);
-    if (quantity.coefficient() <= 0 || (call.quantity_decimals_ >= 0 && quantity.scale() > call.quantity_decimals_)) {
+    const auto scale = [&](const atl::Decimal64& written) {
+      return call.exact_decimals_ ? written.scale() : atl::decimal_normalized(written).scale();
+    };
+    if (
+      quantity.coefficient() <= 0 || (call.quantity_decimals_ >= 0 && scale(order.quantity_) > call.quantity_decimals_)
+    ) {
       refuse("invalid_quantity", spec_->name_ + " does not take the quantity " + order.quantity_.str());
     }
     if (order.price_) {
       const auto price = atl::decimal_normalized(*order.price_);
-      if (call.price_decimals_ >= 0 && price.scale() > call.price_decimals_) {
+      if (call.price_decimals_ >= 0 && scale(*order.price_) > call.price_decimals_) {
         refuse("invalid_price", spec_->name_ + " does not take the price " + order.price_->str());
       }
       const auto rule = call.on_tick_ ? price_rule() : std::nullopt;
@@ -2057,6 +2196,39 @@ private:
     }
   }
 
+  /** How a reply holds a require, the worst last: an unreadable field is missing, empty or of another kind. */
+  enum class Held { YES, VALUE, UNREADABLE, SYMBOL };
+
+  static Held held(
+    const Require& require, const json::value* root, const std::string& symbol, const atl::Decimal64& quantity
+  ) {
+    const bool named = std::count(require.texts_.begin(), require.texts_.end(), "{symbol}") > 0;
+    const json::value* value = nullptr;
+    const auto found = find(root, require.path_, value, [&](std::string_view) {
+      return std::optional<std::string>(symbol);
+    });
+    if (found != Found::VALUE) {
+      return named ? Held::SYMBOL : Held::UNREADABLE;
+    }
+    if (require.at_least_) {
+      const auto number = number_of(*value);
+      return number && !atl::decimal_less(*number, quantity) ? Held::YES : Held::VALUE;
+    }
+    const auto written = text_of(*value);
+    const bool kind = written &&
+      (require.kind_ == 'b' ?
+          value->is_bool() :
+          require.kind_ == 'n' ?
+          value->is_int64() || value->is_uint64() :
+          value->is_string() && !written->empty());
+    for (const auto& text : require.texts_) {
+      if (kind && *written == (text == "{symbol}" ? symbol : text)) {
+        return Held::YES;
+      }
+    }
+    return named ? Held::SYMBOL : kind ? Held::VALUE : Held::UNREADABLE;
+  }
+
   /** A read before placing: any failure is a refusal, since the order was not sent. */
   void ahead(const Before& before, const atl::OrderRequest& order, const Values& values) {
     std::optional<atl::network::HttpResponse> http;
@@ -2073,21 +2245,7 @@ private:
     }
     const Reply reply(*http);
     for (const auto& require : before.require_) {
-      const json::value* value = nullptr;
-      const auto found = find(reply.root(), require.path_, value, [&](std::string_view) {
-        return std::optional<std::string>(order.instrument_.symbol_);
-      });
-      const auto written = found == Found::VALUE ? text_of(*value) : std::nullopt;
-      bool held = false;
-      if (require.at_least_) {
-        const auto number = found == Found::VALUE ? number_of(*value) : std::nullopt;
-        held = number && !atl::decimal_less(*number, order.quantity_);
-      } else if (written) {
-        for (const auto& text : require.texts_) {
-          held = held || *written == (text == "{symbol}" ? order.instrument_.symbol_ : text);
-        }
-      }
-      if (!held) {
+      if (held(require, reply.root(), order.instrument_.symbol_, order.quantity_) != Held::YES) {
         auto error = atl::adapter::local_refusal(
           before.name_ + "_refused",
           before.name_ + ": " + require.path_ + " does not allow the order, so it was not sent"
@@ -2378,13 +2536,15 @@ private:
     for (const auto& cond : pred) {
       bool any = false;
       std::optional<std::string> written;
+      bool string = true;
       if (!cond.status_ && cond.path_.empty()) {
         // A condition with no path is on the body: `empty` where it has no bytes, `any` always.
         written = reply.http_.body().empty() ? "empty" : "";
       } else if (cond.code_) {
-        written = code_of(reply);
+        written = code_of(reply, &string);
       } else if (!cond.status_) {
         written = reply.text(cond.path_);
+        string = reply.string(cond.path_);
       }
       for (const auto& lit : cond.lits_) {
         if (!lit.env_.empty() && lit.env_ != env_) {
@@ -2396,7 +2556,9 @@ private:
         }
         const bool body = !cond.status_ && cond.path_.empty() && lit.text_ == "any";
         any = any || body ||
-          (cond.status_ ? reply.status() >= lit.low_ && reply.status() <= lit.high_ : written && *written == lit.text_);
+          (cond.status_ ?
+              reply.status() >= lit.low_ && reply.status() <= lit.high_ :
+              written && *written == lit.text_ && string != lit.json_);
       }
       if (!any) {
         return false;
@@ -2405,28 +2567,38 @@ private:
     return true;
   }
 
-  /** Whether a field is of a kind: `text` (a non-empty JSON string), `absent` or `object`. */
+  /** Whether a field is of a kind: `text` (a non-empty JSON string), `absent`, `object`, `natural` or `uuid`. */
   static bool kind_holds(const std::string& kind, const json::value* root, const std::string& path) {
     const json::value* value = nullptr;
     const auto found = find(root, path, value);
+    const bool string = found == Found::VALUE && value->is_string() && !fraction(*value);
     return (kind == "absent" && found == Found::ABSENT) ||
       (found == Found::VALUE &&
-        ((kind == "object" && value->is_object()) ||
-          (kind == "text" && value->is_string() && !fraction(*value) && !value->as_string().empty())));
+        ((kind == "object" && value->is_object()) || (kind == "text" && string && !value->as_string().empty()) ||
+          (kind == "natural" && value->is_int64() && value->as_int64() >= 0) ||
+          (kind == "uuid" && string && uuid(value->as_string()))));
   }
 
   /** The reply's code, cut from its field by `code_pattern_`, or else from the next of `codes_` that has one. */
-  std::optional<std::string> code_of(const Reply& reply) const {
-    auto code = code_in(reply, spec_->code_, spec_->code_pattern_);
+  std::optional<std::string> code_of(const Reply& reply, bool* string = nullptr) const {
+    auto code = code_in(reply, spec_->code_, spec_->code_pattern_, string);
     for (const auto& [path, pattern] : spec_->codes_) {
-      code = code && !code->empty() ? code : code_in(reply, path, pattern);
+      if (!code || code->empty()) {
+        code = code_in(reply, path, pattern, string);
+      }
     }
     return code;
   }
 
-  static std::optional<std::string> code_in(const Reply& reply, const std::string& path, const std::string& cut) {
+  /** A code cut from its field is text; a whole field keeps its JSON kind in `string`. */
+  static std::optional<std::string> code_in(
+    const Reply& reply, const std::string& path, const std::string& cut, bool* string = nullptr
+  ) {
     auto written = reply.text(path);
     const auto brace = cut.find("{}");
+    if (string != nullptr) {
+      *string = brace != std::string::npos || reply.string(path);
+    }
     if (!written || brace == std::string::npos) {
       return written;
     }
@@ -2452,7 +2624,13 @@ private:
   }
 
   bool success(const Call& call, const Reply& reply) const {
-    return reply.status() >= 200 && reply.status() <= 299 && holds(call.ok_ ? *call.ok_ : spec_->ok_, reply);
+    return !unreadable(reply) && reply.status() >= 200 && reply.status() <= 299 &&
+      holds(call.ok_ ? *call.ok_ : spec_->ok_, reply);
+  }
+
+  /** Whether `object = true` and the reply is not a JSON object. */
+  bool unreadable(const Reply& reply) const {
+    return spec_->object_ && (reply.root() == nullptr || !reply.root()->is_object());
   }
 
   bool matches_any(const std::vector<Pred>& preds, const Reply& reply) const {
@@ -2479,6 +2657,10 @@ private:
     if (unauthorized) {
       token_.reset();
     }
+    if (unreadable(reply)) {
+      error.message_ += order ? ", not a JSON object; the outcome is unknown" : ", not a JSON object";
+      return error;
+    }
     if (order) {
       error.message_ += "; the outcome is unknown";
       hold(call, reply);
@@ -2497,6 +2679,7 @@ private:
 
   /** The wait a throttled reply states in its header, or the one its `rate_limited` reply has. */
   std::optional<std::chrono::seconds> wait(const Reply& reply) const {
+    std::optional<long long> header;
     if (!spec_->retry_.empty()) {
       if (const auto stated = reply.text(spec_->retry_, true)) {
         try {
@@ -2505,17 +2688,30 @@ private:
             const auto now = std::chrono::duration_cast<std::chrono::seconds>(now_().time_since_epoch()).count();
             seconds = std::max<long long>(1, seconds - now);
           }
-          return std::chrono::seconds(seconds);
+          if (!spec_->retry_unless_zero_) {
+            return std::chrono::seconds(seconds);
+          }
+          if (seconds > 0) {
+            header = std::min(seconds, day_seconds);
+          }
         } catch (const std::exception&) {
         }
       }
     }
     for (std::size_t index = 0; index < spec_->rate_limited_.size(); ++index) {
-      if (spec_->waits_[index] > 0 && holds(spec_->rate_limited_[index], reply)) {
+      if (!holds(spec_->rate_limited_[index], reply)) {
+        continue;
+      }
+      const auto said = spec_->stated_[index] ? reply.text(spec_->message_) : std::nullopt;
+      const auto longest = std::max(header.value_or(0), said ? stated_wait(*said) : 0);
+      if (longest > 0) {
+        return std::chrono::seconds(longest);
+      }
+      if (spec_->waits_[index] > 0) {
         return std::chrono::seconds(spec_->waits_[index]);
       }
     }
-    return std::nullopt;
+    return header ? std::optional<std::chrono::seconds>(*header) : std::nullopt;
   }
 
   /** Holds the call's host's budget for the wait of a rate-limited reply the spec paces. */
@@ -2655,6 +2851,9 @@ private:
     pace(call, atl::network::RateLimitGroup::TRADING);
     auto http = dispatch(request, true);
     const Reply reply(http);
+    if (unreadable(reply)) {
+      throw Failure{failed(call, reply, true)};
+    }
     // A success with a body condition needs no JSON reply.
     const bool body = call.ok_ && std::any_of(call.ok_->begin(), call.ok_->end(), [](const Cond& cond) {
       return !cond.status_ && cond.path_.empty();
@@ -2875,6 +3074,7 @@ private:
     for (const auto& cond : pred) {
       const json::value* value = nullptr;
       const auto written = find(&row, cond.path_, value) == Found::VALUE ? text_of(*value) : std::nullopt;
+      const bool string = written && value->is_string();
       const bool any = std::any_of(cond.lits_.begin(), cond.lits_.end(), [&](const Lit& lit) {
         if (lit.is_ == "symbol") {
           const auto symbol = text(call, &row, "symbol");
@@ -2883,7 +3083,7 @@ private:
         if (!lit.is_.empty()) {
           return kind_holds(lit.is_, &row, cond.path_);
         }
-        return (lit.env_.empty() || lit.env_ == env_) && written && *written == lit.text_;
+        return (lit.env_.empty() || lit.env_ == env_) && written && *written == lit.text_ && string != lit.json_;
       });
       if (!any) {
         return false;
@@ -3181,10 +3381,12 @@ private:
       const json::value* rows = nullptr;
       const auto found = find(reply.root(), call.rows_, rows);
       const json::array none;
-      if (!(found == Found::ABSENT && call.rows_optional_) && (found != Found::VALUE || !rows->is_array())) {
+      const bool empty = call.rows_optional_ &&
+        (found == Found::ABSENT || (call.rows_null_ && found == Found::VALUE && rows->is_null()));
+      if (!empty && (found != Found::VALUE || !rows->is_array())) {
         throw incomplete("the reply has no rows");
       }
-      const auto& items = found == Found::VALUE ? rows->as_array() : none;
+      const auto& items = empty ? none : rows->as_array();
       // Skipped rows count toward a full page.
       if (paging != nullptr && paging->full_page_ > 0 && items.size() >= paging->full_page_) {
         throw incomplete("a full page may have left rows out");
@@ -3235,6 +3437,11 @@ private:
       }
       std::vector<std::pair<std::string, std::string>> next;
       bool complete = paging != nullptr && !paging->carry_.empty();
+      // A numbered page with no carry is followed by the next number.
+      const bool numbered = paging != nullptr && paging->carry_.empty() &&
+        std::any_of(paging->request_.begin(), paging->request_.end(), [](const PageField& field) {
+          return field.next_ == "+1";
+        });
       for (const auto& carry : paging != nullptr ? paging->carry_ : std::vector<Carry>{}) {
         const json::value* last = nullptr;
         const bool row = carry.from_.rfind("last.", 0) == 0;
@@ -3277,7 +3484,7 @@ private:
         if (!in(paging->more_)) {
           throw incomplete("the page flag says `" + *flag + "`");
         }
-        if (!complete) {
+        if (!complete && !numbered) {
           throw incomplete("another page follows, but the reply gives no cursor for it");
         }
         if (items.empty()) {
@@ -3291,7 +3498,7 @@ private:
       ) {
         return cursor;
       }
-      if (paging->partial_ && !complete) {
+      if (paging->partial_ && !complete && !numbered) {
         return cursor;
       }
       if (paging->back_) {

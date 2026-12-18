@@ -19,8 +19,9 @@ rate_limited = { status = 429 }
 | `code` | the field that holds an error's code; a pattern after a space cuts the code from its text, `"return_msg [2000]({}:*)"` reading `E1` in `[2000](E1:text)`, the text starting with what is before `{}` and ending with what is after `*`; a list reads the next where one gives no code |
 | `message` | the field that holds an error's text |
 | `unauthorized` | the replies that say the token or the login is refused, conditions or a list of them |
-| `rate_limited` | the replies that say to wait, conditions or a list of them; `wait = 60` holds that many seconds where no header states a wait; `pace = true` lets an order's reply hold its host's budget |
-| `retry_after`, `retry_at` | the header that states the wait in seconds, `"headers.Retry-After"`, or the epoch second it ends, `"headers.X-RateLimit-Reset"` |
+| `rate_limited` | the replies that say to wait, conditions or a list of them; `wait = 60` holds that many seconds where no header states a wait; `pace = true` lets an order's reply hold its host's budget; `stated = "message"` waits as long as `message` states, as `1분 30초` or `2 minutes`, where that is longer than the header's wait |
+| `retry_after`, `retry_at` | the header that states the wait in seconds, `"headers.Retry-After"`, or the epoch second it ends, `"headers.X-RateLimit-Reset"`; after `unless 0`, a wait of zero or less is none |
+| `object` | `true`: a reply that is not a JSON object is unreadable, `PROTOCOL`, whatever its status |
 
 A field is named by its path from the reply's root, dotted: `error.code`.
 A success is a 2xx reply whatever `ok` says; `ok` says which 2xx replies.
@@ -28,7 +29,9 @@ An order call's success also needs a reply that reads as JSON: any other 2xx lea
 `unauthorized` is read on reads only: after an order is sent, a refused token is no refusal of the order, though the token is asked for again on the next call.
 A reply both lists is `rate_limited`.
 A wait holds every later call of the client until it ends; it follows a read the spec calls rate-limited, and an order refusal written `as = "rate limit"`, and nothing else.
-An order's reply that a `rate_limited` reply with `pace = true` holds leaves the outcome unknown, and holds the [budget](spec-file.md#hosts) of the order's host for the wait, so that every call to that host waits; it needs a host with a budget.
+An order's reply that a `rate_limited` reply with `pace = true` holds holds the [budget](spec-file.md#hosts) of the order's host for the wait, so that every call to that host waits; it needs a host with a budget.
+The reply leaves the outcome unknown, unless a refusal matches it, which keeps its own category; the host is held either way.
+A wait read from a header after `unless 0`, or from a message, is at most a day.
 
 ## Paths
 
@@ -52,9 +55,10 @@ ok = { status = "2xx", return_code = 0 }
 | a field's path | a string, an integer or a boolean, or a list of them |
 
 A value may differ by environment, as a table by `real` and `demo`.
-`{ is = "text" }` holds for a non-empty JSON string, and `absent` and `object` for those; a list holds any of them, and may also hold values, as `[0, { is = "absent" }]`.
+`{ is = "text" }` holds for a non-empty JSON string, and `absent` and `object` for those, `natural` for a JSON integer of 0 or more, and `uuid` for a string such as `0b9a4f3c-1d2e-4f5a-8b6c-7d8e9f0a1b2c`; a list holds any of them, and may also hold values, as `[0, { is = "absent" }]`.
 In a row's conditions, `status` is the row's field of that name.
-A value is compared as text, so `0` and `"0"` are the same.
+A string holds only a JSON string, and a number or a boolean only a JSON number or boolean: where a broker writes a value either way, a list holds both, as `[0, "0"]`.
+A code that `[response]`'s `code` cuts from a text is a string.
 There is no wildcard: a value such as `"*"` would also stand for a reply that lacks the field, so a condition lists the values the document gives.
 A value is the reply's text as written, never a template, so it holds no brace.
 

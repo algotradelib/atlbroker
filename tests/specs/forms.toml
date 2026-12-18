@@ -23,8 +23,8 @@ ok = { status = "2xx" }
 code = "code"
 message = "msg"
 unauthorized = { status = 403 }
-rate_limited = [{ status = 403, code = ["SLOW"], wait = 2 }, { status = 429 }]
-retry_after = "headers.Retry-After"
+rate_limited = [{ status = 403, code = ["SLOW"], wait = 2, stated = "message" }, { status = 429 }]
+retry_after = "headers.Retry-After unless 0"
 
 [orders]
 reference = "{order_id}"
@@ -54,6 +54,7 @@ request = { code = "{symbol}", count = "{count left + 1 max 3}", to = "{before -
 response.rows = { t = "time epoch ms", o = "open unless m=Y", h = "high", l = "low", c = "close", v = "volume" }
 order = "newest first"
 in_progress = "dropped"
+later = "dropped"
 skip = { t = "" }
 
 [bars."1d"]
@@ -94,7 +95,7 @@ demo_only = { status = 400, code = { demo = ["E9"] } }
 slow = { status = 401, code = ["SLOW"], as = "rate limit" }
 login = { status = 401, as = "authentication" }
 opposite = { status = 409, opposing = true }
-gone = { status = 404, msg = { is = "text" }, data = { is = ["absent", "object"] } }
+gone = { status = 404, msg = { is = "text" }, data = { is = ["absent", "object", "natural", "uuid"] } }
 
 [cancel]
 method = "DELETE"

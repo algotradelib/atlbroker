@@ -46,6 +46,7 @@ pub fn generate(spec: &Spec, options: &Options) -> String {
     for include in [
         "algorithm",
         "array",
+        "cctype",
         "chrono",
         "cstddef",
         "cstdio",

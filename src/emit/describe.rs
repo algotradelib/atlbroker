@@ -109,11 +109,16 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
     if let Some((path, at)) = &e.retry {
         o.line(&format!("s.retry_ = {};", lit(path)));
         o.line(&format!("s.retry_at_ = {at};"));
+        o.line(&format!("s.retry_unless_zero_ = {};", e.retry_unless_zero));
+    }
+    if e.object {
+        o.line("s.object_ = true;");
     }
     for p in &e.rate_limited {
         o.line(&format!("s.rate_limited_.push_back({});", pred(spec, p)));
         o.line(&format!("s.waits_.push_back({});", p.wait.unwrap_or(0)));
         o.line(&format!("s.paces_.push_back({});", p.pace));
+        o.line(&format!("s.stated_.push_back({});", p.stated));
     }
     let parts: Vec<String> = spec.reference.parts.iter().map(|p| lit(p)).collect();
     o.line(&format!("s.parts_ = {{{}}};", parts.join(", ")));
@@ -340,6 +345,9 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     for (flag, key) in [
         (c.close_stamp, "close_stamp_"),
         (c.drop_in_progress, "drop_in_progress_"),
+        (c.drop_later, "drop_later_"),
+        (c.rows_null, "rows_null_"),
+        (c.checks.exact, "exact_decimals_"),
         (c.never_adjusted, "never_adjusted_"),
         (c.newest_first, "newest_first_"),
         (c.when.today, "when_today_"),
@@ -429,6 +437,7 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
     for p in &c.fail {
         o.line(&format!("{at}.fail_.push_back({});", pred_row(spec, p)));
     }
+    require(o, &format!("{at}.fields_"), &c.fields);
     for code in &c.currencies {
         o.line(&format!("{at}.currencies_.push_back({});", lit(code)));
     }
@@ -477,17 +486,22 @@ fn befores(o: &mut Out, spec: &Spec, place: &Call) {
         if let Some(missing) = &b.missing {
             o.line(&format!("{to}.missing_ = {};", lit(missing)));
         }
-        for (path, texts, at_least) in &b.require {
-            let texts: Vec<String> = texts.iter().map(|t| lit(t)).collect();
-            o.line(&format!(
-                "{to}.require_.push_back({{{}, {{{}}}, {at_least}}});",
-                lit(path),
-                texts.join(", ")
-            ));
-        }
+        require(o, &format!("{to}.require_"), &b.require);
         if b.cancelled {
             o.line(&format!("{to}.cancelled_ = true;"));
         }
+    }
+}
+
+/// What a reply's fields must hold, into `to`.
+fn require(o: &mut Out, to: &str, required: &[crate::spec::Require]) {
+    for (path, texts, at_least, kind) in required {
+        let texts: Vec<String> = texts.iter().map(|t| lit(t)).collect();
+        o.line(&format!(
+            "{to}.push_back({{{}, {{{}}}, {at_least}, '{kind}'}});",
+            lit(path),
+            texts.join(", ")
+        ));
     }
 }
 
@@ -660,6 +674,7 @@ fn cond(spec: &Spec, c: &Cond, row: bool) -> String {
             match l {
                 Lit::Status(low, high) => format!("engine::status({env}, {low}, {high})"),
                 Lit::Text(text) => format!("engine::equals({env}, {})", lit(text)),
+                Lit::Json(text) => format!("engine::typed({env}, {})", lit(text)),
                 Lit::Is(kind) => format!("engine::is({})", lit(kind)),
             }
         })

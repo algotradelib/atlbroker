@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <deque>
+#include <tuple>
 
 namespace {
 
@@ -582,6 +583,12 @@ TEST_CASE("after an order is sent only a listed refusal is one and any other fai
   auto forms = forms_client(other);
   other->add(200, "<html>done</html>");
   CHECK(outcome(forms->place(buy())) == SendOutcome::INDETERMINATE);
+  auto noted = account<variant::Config>();
+  noted.options_.memo_ = "m";
+  other->add(403, "");
+  const auto unread = connect<variant::Operations>(other, noted)->place(buy());
+  CHECK(outcome(unread) == SendOutcome::INDETERMINATE);
+  CHECK(unread.error().category_ == atl::ErrorCategory::PROTOCOL);
 }
 
 TEST_CASE("an order reply repeats what was sent and a cancel sends the placed quantity", "[calls]") {
@@ -684,7 +691,7 @@ TEST_CASE("a bar call case is chosen by interval today and environment and state
   CHECK(paper->sent_[0].target_.rfind("/demo/quote?", 0) == 0);
 }
 
-TEST_CASE("bar rows are skipped or lack their open or are still forming and come newest first", "[calls]") {
+TEST_CASE("bar rows are skipped or lack their open or are still forming or later and come newest first", "[calls]") {
   auto script = std::make_shared<Script>();
   auto client = forms_client(script);
   script->add(
@@ -705,6 +712,17 @@ TEST_CASE("bar rows are skipped or lack their open or are still forming and come
     R"({"t":1772460060000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})"
   );
   CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2)));
+  auto bounded = bars_of(atl::BarInterval::ONE_MINUTE, 1);
+  bounded.before_ = noon() - std::chrono::seconds(120);
+  script->add(
+    200,
+    R"({"rows":[{"t":1772467110000,"o":"1","h":"2","l":"1","c":"2","v":"9"},)"
+    R"({"t":1772467020000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})"
+  );
+  const auto earlier = client->bars(bounded);
+  REQUIRE(earlier);
+  REQUIRE(earlier.value().bars_.size() == 1);
+  CHECK(earlier.value().bars_[0].timestamp_ == noon() - std::chrono::seconds(180));
 }
 
 TEST_CASE("holding rows are checked unique required and failed and then skipped or kept", "[calls]") {
@@ -761,6 +779,10 @@ TEST_CASE("history rows are kept unique and required and read their words and th
   CHECK(none.value().orders_.empty());
   CHECK(!client->order_history(day, day));
   CHECK(!client->order_history(day, day));
+  script->add(200, R"({"rows":null})");
+  const auto null = client->order_history(day, day);
+  REQUIRE(null);
+  CHECK(null.value().orders_.empty());
   const auto sent = script->sent_.size();
   CHECK(outcome(client->order_history(day, atl::Date{2026, 3, 3})) == SendOutcome::REFUSED_LOCALLY);
   CHECK(script->sent_.size() == sent);
@@ -836,6 +858,9 @@ TEST_CASE("an order's numbers venue and login are checked before sending", "[cal
   settings.login_.pin_ = "1234";
   client = connect<strict::Operations>(script, settings);
   CHECK(refused(limit("1.5", "101.5")));
+  auto written = limit("10", "101.5");
+  written.quantity_ = atl::Decimal64(100, 1);
+  CHECK(refused(written));
   CHECK(refused(limit("0", "101.5")));
   CHECK(refused(limit("10", "101.505")));
   CHECK(refused(limit("10", "0")));
@@ -855,7 +880,7 @@ TEST_CASE("an order's numbers venue and login are checked before sending", "[cal
   CHECK(script->sent_[0].body_.find(R"("pin":"1234")") != std::string::npos);
 }
 
-TEST_CASE("reads before placing hold or refuse the order unsent", "[calls]") {
+TEST_CASE("reads before placing and an instrument's require hold or refuse", "[calls]") {
   auto script = std::make_shared<Script>();
   auto client = connect<ahead::Operations>(script, keyed<ahead::Config>());
   const std::string asset = R"({"symbol":"AAPL","tradable":true,"exchange":"NYSE"})";
@@ -880,6 +905,8 @@ TEST_CASE("reads before placing hold or refuse the order unsent", "[calls]") {
   unsent(client->place(sell), "position_refused");
   script->add(200, R"({"symbol":"AAPL","tradable":false,"exchange":"NYSE"})");
   unsent(client->place(buy()), "asset_refused");
+  script->add(200, R"({"symbol":"AAPL","tradable":"true","exchange":"NYSE"})");
+  unsent(client->place(buy()), "asset_refused");
   script->add(200, asset);
   script->add(200, R"({"clocks":[{"market":{"mic":"XNYS"},"phase":"closed"}]})");
   const auto closed = client->place(buy());
@@ -889,7 +916,24 @@ TEST_CASE("reads before placing hold or refuse the order unsent", "[calls]") {
   const auto lost = client->place(buy());
   REQUIRE(!lost);
   CHECK(!lost.error().reached_broker_);
-  CHECK(script->sent_.size() == 11);
+  CHECK(script->sent_.size() == 12);
+  script->add(200, asset);
+  CHECK(client->instrument(us("AAPL")));
+  for (
+    const auto& [body, code, category] : std::vector<std::tuple<std::string, std::string, atl::ErrorCategory>>{
+      {R"({"symbol":"MSFT","tradable":true,"exchange":"NYSE"})", "instrument_mismatch", atl::ErrorCategory::PROTOCOL},
+      {R"({"symbol":"AAPL","tradable":"true","exchange":"NYSE"})", "instrument_unreadable",
+        atl::ErrorCategory::PROTOCOL},
+      {R"({"symbol":"AAPL","tradable":true,"exchange":"OTC"})", "instrument_not_listed",
+        atl::ErrorCategory::INVALID_ARGUMENT},
+    }
+  ) {
+    script->add(200, body);
+    const auto refused = client->instrument(us("AAPL"));
+    REQUIRE(!refused);
+    CHECK(refused.error().broker_code_ == code);
+    CHECK(refused.error().category_ == category);
+  }
 }
 
 // Templates and value tables.
@@ -992,7 +1036,7 @@ TEST_CASE("a reply's code reads through a label a read-only code and a list code
 
 // Replies: [response], paths, words, refusals, references and pages.
 
-TEST_CASE("an envelope reads a later code field and may lack its success field", "[replies]") {
+TEST_CASE("an envelope reads a later code field of its own JSON kind and may lack its success field", "[replies]") {
   auto script = std::make_shared<Script>();
   auto client = strict_client(script);
   script->add(200, R"({"rc":"1","data":[{"code":"XAAPL","last":"1","cur":"USD"}]})");
@@ -1003,6 +1047,8 @@ TEST_CASE("an envelope reads a later code field and may lack its success field",
   REQUIRE(!refused);
   CHECK(refused.error().broker_code_ == "7");
   CHECK(client->quote(us("AAPL")));
+  script->add(200, R"({"rc":0,"data":[{"code":"XAAPL","last":"1","cur":"USD"}]})");
+  CHECK(!client->quote(us("AAPL")));
   script->add(200, R"({"rc":"2"})");
   const auto busy = client->place(buy());
   REQUIRE(!busy);
@@ -1011,7 +1057,7 @@ TEST_CASE("an envelope reads a later code field and may lack its success field",
   CHECK(busy.error().http_status_ == 0);
 }
 
-TEST_CASE("a throttled reply states its wait in a header or by its rule", "[replies]") {
+TEST_CASE("a throttled reply states its wait in a header its message or by its rule", "[replies]") {
   const auto wait = [](int status, std::string body, std::vector<Header> headers) {
     auto script = std::make_shared<Script>();
     script->add(status, std::move(body), std::move(headers));
@@ -1023,6 +1069,9 @@ TEST_CASE("a throttled reply states its wait in a header or by its rule", "[repl
   CHECK(wait(429, "{}", {{"Retry-After", "7"}}) == std::chrono::seconds(7));
   CHECK(wait(403, R"({"code":"SLOW"})", {}) == std::chrono::seconds(2));
   CHECK(!wait(429, "{}", {}));
+  CHECK(!wait(429, "{}", {{"Retry-After", "0"}}));
+  CHECK(wait(403, R"({"code":"SLOW","msg":"wait 1분 30초"})", {{"Retry-After", "0"}}) == std::chrono::seconds(90));
+  CHECK(wait(403, R"({"code":"SLOW","msg":"wait 1s"})", {{"Retry-After", "5"}}) == std::chrono::seconds(5));
   auto ordering = std::make_shared<Script>();
   ordering->add(401, R"({"code":"SLOW"})", {{"Retry-After", "9"}});
   const auto slow = forms_client(ordering)->place(buy());
@@ -1167,6 +1216,10 @@ TEST_CASE("a refusal states its kind and holds by environment and by a field's k
   CHECK(outcome(place(404, R"({"msg":"404"})")) == SendOutcome::REJECTED);
   CHECK(outcome(place(404, R"({"msg":"","data":[]})")) == SendOutcome::INDETERMINATE);
   CHECK(outcome(place(404, R"({"msg":1.5})")) == SendOutcome::INDETERMINATE);
+  CHECK(outcome(place(404, R"({"msg":"x","data":5})")) == SendOutcome::REJECTED);
+  CHECK(outcome(place(404, R"({"msg":"x","data":"5"})")) == SendOutcome::INDETERMINATE);
+  CHECK(outcome(place(404, R"({"msg":"x","data":"0b9a4f3c-1d2e-4f5a-8b6c-7d8e9f0a1b2c"})")) == SendOutcome::REJECTED);
+  CHECK(outcome(place(404, R"({"msg":"x","data":"bad"})")) == SendOutcome::INDETERMINATE);
   script->add(403, R"({"code":"SLOW"})");
   CHECK(client->quote(us("AAPL")).error().category_ == atl::ErrorCategory::RATE_LIMIT);
 
@@ -1319,7 +1372,7 @@ TEST_CASE("a cursor pages on in place of the request field and ends on a flag a 
   }
 }
 
-TEST_CASE("pages count up to a short page", "[pages]") {
+TEST_CASE("pages count up past a page flag to a short page", "[pages]") {
   auto script = std::make_shared<Script>();
   auto client = strict_client(script);
   const auto listed_row = [](int id) {
@@ -1330,7 +1383,7 @@ TEST_CASE("pages count up to a short page", "[pages]") {
   for (int id = 1; id <= 6; ++id) {
     full += (full.empty() ? "" : ",") + listed_row(id);
   }
-  script->add(200, R"({"rows":[)" + full + "]}");
+  script->add(200, R"({"more":"Y","rows":[)" + full + "]}");
   script->add(200, R"({"rows":[)" + listed_row(7) + "]}");
   const auto history = client->order_history(day, day);
   REQUIRE(history);

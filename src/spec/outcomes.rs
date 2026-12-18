@@ -10,6 +10,8 @@ use crate::toml::{Entry, Kind, Node};
 pub enum Lit {
     Status(u16, u16),
     Text(String),
+    /// A TOML integer or boolean: a JSON number or boolean of that text.
+    Json(String),
     /// `{ is = "text" }`: a non-empty JSON string; `absent` or `object` the same.
     Is(String),
 }
@@ -23,6 +25,9 @@ pub struct Cond {
     pub lits: Vec<(Option<&'static str>, Lit)>,
 }
 
+/// The kinds `is` names: a non-empty JSON string, a missing field, an object, a JSON integer of 0 or more, a UUID.
+const KINDS: &[&str] = &["text", "absent", "object", "natural", "uuid"];
+
 /// A reply matches when every condition holds.
 #[derive(Clone, Debug)]
 pub struct Pred {
@@ -32,6 +37,8 @@ pub struct Pred {
     pub wait: Option<i64>,
     /// `rate_limited`'s `pace = true`: an order's reply holds its host's budget for the wait too.
     pub pace: bool,
+    /// `rate_limited`'s `stated = "message"`: the wait the message states, where it is the longer.
+    pub stated: bool,
 }
 
 /// An acknowledgement field and its empty forms: absent and `""` always, and with `zero` an all-zero number or text.
@@ -69,6 +76,10 @@ pub struct Envelope {
     pub rate_limited: Vec<Pred>,
     /// The header that states a wait in seconds, or the epoch second it ends: `(path, at)`.
     pub retry: Option<(String, bool)>,
+    /// `unless 0` after the header: a wait of zero or less is none.
+    pub retry_unless_zero: bool,
+    /// `object = true`: a reply that is not a JSON object is unreadable.
+    pub object: bool,
 }
 
 impl Reader<'_> {
@@ -86,6 +97,7 @@ impl Reader<'_> {
             "rate_limited",
             "retry_after",
             "retry_at",
+            "object",
         ];
         let Some(entries) = self.table(&entry.value, "response", KEYS) else {
             return out;
@@ -106,10 +118,13 @@ impl Reader<'_> {
                 "unauthorized" => out.unauthorized = self.preds(&e.value, &what),
                 "rate_limited" => out.rate_limited = self.preds(&e.value, &what),
                 "retry_after" | "retry_at" => {
-                    out.retry = self
-                        .str_of(&e.value, &what)
-                        .map(|p| (p.to_string(), e.key == "retry_at"))
+                    if let Some(p) = self.str_of(&e.value, &what) {
+                        let path = p.strip_suffix(" unless 0");
+                        out.retry_unless_zero = path.is_some();
+                        out.retry = Some((path.unwrap_or(p).to_string(), e.key == "retry_at"));
+                    }
                 }
+                "object" => out.object = self.bool_of(&e.value, &what).unwrap_or(false),
                 _ => {}
             }
         }
@@ -137,11 +152,17 @@ impl Reader<'_> {
         let mut conds = vec![];
         let mut wait = None;
         let mut pace = false;
+        let mut stated = false;
         for e in entries {
             if e.key == "wait" && what.contains("rate_limited") {
                 match e.value.kind {
                     Kind::Int(n) if n > 0 => wait = Some(n),
                     _ => self.error(Code::BadValue, "a wait is a number of seconds", e.value.span, "here"),
+                }
+            } else if e.key == "stated" && what.contains("rate_limited") {
+                match self.str_of(&e.value, what) {
+                    Some("message") => stated = true,
+                    _ => self.error(Code::BadValue, "`stated` is \"message\"", e.value.span, "here"),
                 }
             } else if e.key == "pace" && what.contains("rate_limited") {
                 match e.value.kind {
@@ -157,6 +178,7 @@ impl Reader<'_> {
             span: node.span,
             wait,
             pace,
+            stated,
         })
     }
 
@@ -181,12 +203,12 @@ impl Reader<'_> {
                     };
                     for k in kinds {
                         match &k.kind {
-                            Kind::Str(s) if f.key == "is" && ["text", "absent", "object"].contains(&s.as_str()) => {
+                            Kind::Str(s) if f.key == "is" && KINDS.contains(&s.as_str()) => {
                                 lits.push((None, Lit::Is(s.clone())))
                             }
                             _ => self.error(
                                 Code::BadValue,
-                                "`is` is text, absent or object, a list of them, and alone in its table",
+                                "`is` is text, absent, object, natural or uuid, a list of them, and alone in its table",
                                 k.span,
                                 "here",
                             ),
@@ -243,16 +265,14 @@ impl Reader<'_> {
             Kind::Bool(b) => b.to_string(),
             // A field's kind beside its texts, as `[0, { is = "absent" }]`.
             Kind::Table(forms) if !status => match forms.as_slice() {
-                [f] if f.key == "is"
-                    && matches!(&f.value.kind, Kind::Str(k) if ["text", "absent", "object"].contains(&k.as_str())) =>
-                {
+                [f] if f.key == "is" && matches!(&f.value.kind, Kind::Str(k) if KINDS.contains(&k.as_str())) => {
                     let Kind::Str(kind) = &f.value.kind else { unreachable!() };
                     return Some(Lit::Is(kind.clone()));
                 }
                 _ => {
                     self.error(
                         Code::BadValue,
-                        "a kind in a list is `{ is = \"absent\" }`, text or object",
+                        "a kind in a list is `{ is = \"absent\" }`, text, object, natural or uuid",
                         node.span,
                         "here",
                     );
@@ -291,7 +311,10 @@ impl Reader<'_> {
             return None;
         }
         if !status {
-            return Some(Lit::Text(text));
+            return Some(match node.kind {
+                Kind::Str(_) => Lit::Text(text),
+                _ => Lit::Json(text),
+            });
         }
         let class = text
             .strip_suffix("xx")
@@ -376,6 +399,7 @@ impl Reader<'_> {
                     span: e.value.span,
                     wait: None,
                     pace: false,
+                    stated: false,
                 },
                 acknowledgement,
                 category,

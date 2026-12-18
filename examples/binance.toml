@@ -96,6 +96,7 @@ headers = { X-MBX-APIKEY = "{login.api_key}" }
 body = "query"
 request = { symbol = "{symbol}", side = "{side}", type = "{order_type}", timeInForce = { limit = "{time_in_force}" }, quantity = "{quantity}", price = "{price?}", timestamp = "{now epoch ms}" }
 response = { orderId = "order_id" }
+ok = { status = "2xx", orderId = { is = "natural" } }
 refuse = ["market gtc", "market ioc", "market fok"]
 unknown = { code = [-1000, -1001, -1006, -1007] }
 echo = { symbol = "symbol", side = "side", type = "type", timeInForce = "timeInForce", origQty = "quantity", price = "price" }

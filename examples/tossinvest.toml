@@ -30,7 +30,7 @@ rest = "https://openapi.tossinvest.com"
 [headers]
 Authorization = "Bearer {token}"
 
-# A 2xx carries result; any other status carries error.code and error.message.
+# A 2xx carries result; any other status carries error.code and error.message; any other body is unreadable.
 [response]
 ok = { status = "2xx" }
 code = "error.code"
@@ -38,6 +38,7 @@ message = "error.message"
 unauthorized = { status = 401 }
 rate_limited = { status = 429 }
 retry_after = "headers.Retry-After"
+object = true
 
 # nextBefore goes back as before; null on the last page.
 [paging.candles]
@@ -110,6 +111,7 @@ headers = { X-Tossinvest-Account = "{option.account}" }
 request = { symbol = "{symbol}", side = "{side}", orderType = "{order_type}", timeInForce = "{time_in_force}", quantity = "{quantity}", price = "{price?}", confirmHighValueOrder = "{confirm_high_value?}" }
 response.result = { orderId = "order_id" }
 decimals = { quantity = 0, price = 0 }
+exact_decimals = true
 
 [place.refused]
 opposite_pending = { status = 409, code = ["opposite-pending-order-exists"], opposing = true }

@@ -107,6 +107,8 @@ pub struct Call {
     /// Bars: `stamp = "close"`, `in_progress = "dropped"`, `adjusted = false`, `order = "newest first"`.
     pub close_stamp: bool,
     pub drop_in_progress: bool,
+    /// Bars: `later = "dropped"`, a row stamped after the asked `before`, or the call's time, is left out.
+    pub drop_later: bool,
     pub never_adjusted: bool,
     pub newest_first: bool,
     /// Rows left out.
@@ -123,6 +125,10 @@ pub struct Call {
     pub fail: Vec<Pred>,
     /// Listings: `rows = "optional"`, a reply without rows is an empty page.
     pub rows_optional: bool,
+    /// `rows = "optional or null"`: rows that are null are an empty page too.
+    pub rows_null: bool,
+    /// Instrument: what the reply's fields must hold, as a read before placing's `require`.
+    pub fields: Vec<Require>,
     /// Order history: the most dates one request covers.
     pub max_days: Option<i64>,
     /// Bars: the most one request asks for without `page_through_`.
@@ -156,6 +162,8 @@ pub struct Call {
 pub struct Checks {
     pub quantity_decimals: Option<i64>,
     pub price_decimals: Option<i64>,
+    /// `exact_decimals = true`: the decimals as written, trailing zeros included.
+    pub exact: bool,
     pub on_tick: Option<Span>,
     pub total: Option<(String, String)>,
     pub refuse: Vec<(Option<&'static str>, Vec<String>)>,
@@ -169,9 +177,12 @@ pub struct Before {
     pub side: Option<&'static str>,
     pub missing: Option<String>,
     /// A reply path and its texts; `>= {quantity}` as `at_least`.
-    pub require: Vec<(String, Vec<String>, bool)>,
+    pub require: Vec<Require>,
     pub cancelled: bool,
 }
+
+/// A reply path and its texts; `>= {quantity}` as `at_least`; the JSON kind a value is: `s`tring, `n`umber, `b`oolean.
+pub type Require = (String, Vec<String>, bool, char);
 
 /// The words an order's `refuse` entry may hold.
 pub const ORDER_WORDS: &[&str] = &[
@@ -252,7 +263,7 @@ impl Reader<'_> {
             known.extend(["unknown", "echo"]);
         }
         if op == Some(Op::Place) {
-            known.extend(["decimals", "on_tick", "total", "refuse", "before"]);
+            known.extend(["decimals", "exact_decimals", "on_tick", "total", "refuse", "before"]);
         }
         if op == Some(Op::Holdings) {
             known.extend(["sellable", "totals"]);
@@ -279,7 +290,10 @@ impl Reader<'_> {
             known.push("status");
         }
         if op == Some(Op::Bars) {
-            known.extend(["stamp", "in_progress", "adjusted", "order", "max_count"]);
+            known.extend(["stamp", "in_progress", "later", "adjusted", "order", "max_count"]);
+        }
+        if op == Some(Op::Instrument) {
+            known.push("require");
         }
         // A table named by an interval, an environment or `today` is a case: the call with its keys in place.
         let (cases, rest): (Vec<&Entry>, Vec<&Entry>) = entry
@@ -315,6 +329,7 @@ impl Reader<'_> {
             cases: vec![],
             close_stamp: false,
             drop_in_progress: false,
+            drop_later: false,
             never_adjusted: false,
             newest_first: false,
             skip: None,
@@ -325,6 +340,8 @@ impl Reader<'_> {
             require: vec![],
             fail: vec![],
             rows_optional: false,
+            rows_null: false,
+            fields: vec![],
             max_days: None,
             max_count: None,
             status: vec![],
@@ -556,10 +573,11 @@ impl Reader<'_> {
                         }
                     }
                 }
-                "stamp" | "in_progress" | "order" => {
+                "stamp" | "in_progress" | "later" | "order" => {
                     let (choices, flag): (&[&str], &mut bool) = match e.key.as_str() {
                         "stamp" => (&["open", "close"], &mut call.close_stamp),
                         "in_progress" => (&["dropped"], &mut call.drop_in_progress),
+                        "later" => (&["dropped"], &mut call.drop_later),
                         _ => (&["newest first"], &mut call.newest_first),
                     };
                     match self.str_of(&e.value, &what) {
@@ -636,6 +654,12 @@ impl Reader<'_> {
                     call.status = self.status_rules(&e.value, &what);
                     self.rows = false;
                 }
+                "require" if op == Some(Op::Instrument) => {
+                    call.fields = self.required(&e.value, &what);
+                    if call.fields.iter().any(|r| r.2) {
+                        self.error(Code::BadValue, "an instrument has no quantity", e.value.span, "here");
+                    }
+                }
                 "require" | "fail" => {
                     self.rows = true;
                     let preds = self.preds(&e.value, &what);
@@ -649,9 +673,10 @@ impl Reader<'_> {
                 "unique" => call.unique = self.str_of(&e.value, &what).map(str::to_string),
                 "rows" => match self.str_of(&e.value, &what) {
                     Some("optional") => call.rows_optional = true,
+                    Some("optional or null") => (call.rows_optional, call.rows_null) = (true, true),
                     Some(other) => self.error(
                         Code::UnknownValue,
-                        format!("`rows` is \"optional\", not `{other}`"),
+                        format!("`rows` is \"optional\" or \"optional or null\", not `{other}`"),
                         e.value.span,
                         "here",
                     ),
@@ -682,6 +707,7 @@ impl Reader<'_> {
                         }
                     }
                 }
+                "exact_decimals" => call.checks.exact = self.bool_of(&e.value, &what).unwrap_or(false),
                 "on_tick" => match e.value.kind {
                     Kind::Bool(true) => call.checks.on_tick = Some(e.value.span),
                     _ => self.error(
@@ -834,21 +860,25 @@ impl Reader<'_> {
                     ),
                     None => {}
                 },
-                _ => {
-                    for r in self.any_table(&e.value, &what).unwrap_or_default() {
-                        let texts: Vec<String> = match &r.value.kind {
-                            Kind::Bool(v) => vec![v.to_string()],
-                            Kind::Int(v) => vec![v.to_string()],
-                            _ => self.words_of(&r.value, &what).into_iter().map(|(w, _)| w).collect(),
-                        };
-                        let at_least = texts.len() == 1 && texts[0] == ">= {quantity}";
-                        out.require
-                            .push((r.key.clone(), if at_least { vec![] } else { texts }, at_least));
-                    }
-                }
+                _ => out.require = self.required(&e.value, &what),
             }
         }
         Some(out)
+    }
+
+    /// Reply paths and the values each may hold, of the JSON kind written.
+    fn required(&mut self, node: &Node, what: &str) -> Vec<Require> {
+        let mut out = vec![];
+        for r in self.any_table(node, what).unwrap_or_default() {
+            let (texts, kind) = match &r.value.kind {
+                Kind::Bool(v) => (vec![v.to_string()], 'b'),
+                Kind::Int(v) => (vec![v.to_string()], 'n'),
+                _ => (self.words_of(&r.value, what).into_iter().map(|(w, _)| w).collect(), 's'),
+            };
+            let at_least = texts.len() == 1 && texts[0] == ">= {quantity}";
+            out.push((r.key.clone(), if at_least { vec![] } else { texts }, at_least, kind));
+        }
+        out
     }
 
     /// Headers or request fields: each a template, or templates by environment and side.
@@ -1155,6 +1185,7 @@ impl Reader<'_> {
                     span: item.span,
                     wait: None,
                     pace: false,
+                    stated: false,
                 },
                 compare: vec![],
                 is: None,
