@@ -72,7 +72,7 @@ mod tests {
         assert_eq!(
             super::info(&spec),
             format!(
-                "{{\"atlbroker\":\"{}\",\"name\":\"sample\",\"environments\":[\"real\",\"demo\"],\"login\":[{{\"name\":\"key\",\"secret\":false,\"optional\":false}},{{\"name\":\"secret\",\"secret\":true,\"optional\":false}},{{\"name\":\"account_number\",\"secret\":false,\"optional\":false,\"prompt\":\"Account number: \"}}],\"options\":[{{\"name\":\"account\",\"type\":\"string\",\"required\":true}},{{\"name\":\"limit\",\"type\":\"number\",\"required\":false,\"default\":1.5}}],\"market\":{{\"country\":\"US\",\"venue\":\"unspecified\",\"currency\":\"USD\",\"open\":\"09:30\",\"close\":\"16:00\",\"utc_offset\":\"-05:00\"}},\"intervals\":[\"1m\",\"1d\"]}}",
+                "{{\"atlbroker\":\"{}\",\"name\":\"sample\",\"environments\":[\"real\",\"demo\"],\"login\":[{{\"name\":\"key\",\"secret\":false,\"optional\":false}},{{\"name\":\"secret\",\"secret\":true,\"optional\":false}},{{\"name\":\"account_number\",\"secret\":false,\"optional\":false,\"prompt\":\"Account number: \"}}],\"options\":[{{\"name\":\"account\",\"type\":\"string\",\"required\":true}},{{\"name\":\"limit\",\"type\":\"number\",\"required\":false,\"default\":1.5}},{{\"name\":\"memo\",\"type\":\"string\",\"required\":false}}],\"market\":{{\"country\":\"US\",\"venue\":\"unspecified\",\"currency\":\"USD\",\"open\":\"09:30\",\"close\":\"16:00\",\"utc_offset\":\"-05:00\"}},\"intervals\":[\"1m\",\"1d\"]}}",
                 crate::VERSION
             )
         );

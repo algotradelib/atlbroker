@@ -622,7 +622,7 @@ pub(crate) mod tests {
         let spec = read_text(SAMPLE).unwrap();
         assert_eq!(spec.name, "sample");
         assert_eq!(spec.calls.len(), 9);
-        assert_eq!(spec.reference.parts, ["branch", "order_id"]);
+        assert_eq!(spec.reference.parts, ["branch", "symbol", "order_id"]);
         assert_eq!(spec.environments, ["real", "demo"]);
     }
 
@@ -680,7 +680,7 @@ pub(crate) mod tests {
             ("{order_id}:", false),
         ] {
             let mut spec = sample_with(
-                "reference = \"{branch}:{order_id}\"",
+                "reference = \"{branch}:{symbol}:{order_id}\"",
                 &format!("reference = \"{text}\""),
             );
             if !text.contains("{branch}") {

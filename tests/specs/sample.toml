@@ -19,6 +19,7 @@ account_number = { prompt = "Account number: " }
 [options]
 account = { type = "string", required = true }
 limit = { type = "number", default = +1.5 }
+memo = { type = "string" }
 
 [hosts]
 rest = { real = "https://api.sample.test", demo = "https://paper.sample.test" }
@@ -37,7 +38,7 @@ unauthorized = { status = 401 }
 rate_limited = { status = 429 }
 
 [orders]
-reference = "{branch}:{order_id}"
+reference = "{branch}:{symbol}:{order_id}"
 
 # cont-yn Y and next-key go back on the next request; N or no header is the last page.
 [paging.cont]
@@ -46,6 +47,14 @@ more = { "headers.cont-yn" = ["Y"] }
 last = { "headers.cont-yn" = ["N"] }
 absent = "last"
 carry = { "headers.next-key" = "headers.next-key" }
+
+# data.more Y with data.next goes on, N is the last page, and a reply without data.more is incomplete.
+[paging.cursor]
+more = { "data.more" = ["Y"] }
+last = { "data.more" = ["N"] }
+carry = { cursor = "data.next" }
+full_page = 50
+max_pages = 3
 
 [token]
 method = "POST"
@@ -93,16 +102,18 @@ response.data = { cash = "cash" }
 method = "POST"
 path = "/v1/orders"
 headers = { tr_id = { real = { buy = "TB01", sell = "TS01" }, demo = { buy = "VB01", sell = "VS01" } } }
-request = { account = "{login.account_number}", code = "{symbol}", side = "{side}", ord_type = "{order_type}", tif = "{time_in_force}", qty = "{quantity}", price = "{price?}" }
+request = { account = "{login.account_number}", code = "{symbol}", side = "{side}", ord_type = "{order_type}", tif = "{time_in_force}", qty = "{quantity}", price = "{price?}", memo = "{option.memo or ''}" }
 response.data = { ord_no = "order_id", org_no = "branch" }
 
 [place.refused]
 declined = { status = 400, code = ["E1001"] }
+gateway = { status = 403 }
 
 [cancel]
 method = "DELETE"
 path = "/v1/orders/{ord_no}"
-request = { ord_no = "{order_id}", org_no = "{branch}", code = "{symbol}" }
+# qty 0 cancels the whole remainder.
+request = { ord_no = "{order_id}", org_no = "{branch}", code = "{symbol}", qty = "0" }
 
 [cancel.refused]
 too_late = { status = 200, result = "9", code = ["E2001"], acknowledgement = { "data.qty" = 0 } }
@@ -117,13 +128,14 @@ response.data.rows = { ord_no = "order_id", org_no = "branch", code = "symbol", 
 [order_history]
 method = "GET"
 path = "/v1/orders/history"
-paging = "cont"
+paging = "cursor"
 request = { account = "{login.account_number}", from = "{from YYYYMMDD}", to = "{to YYYYMMDD}" }
 response.data.rows = { ord_no = "order_id", org_no = "branch", code = "symbol", side = "side", ord_type = "order_type", state = "status", qty = "quantity", price = "price", filled = "filled", at = "ordered_at RFC 3339" }
 
 [values]
 side = { BUY = "buy", SELL = "sell" }
 ord_type = { LMT = "limit", MKT = "market" }
+tif = { DAY = "day", IOC = "ioc" }
 state = { OPEN = "open", PART = "partially filled", DONE = "filled", CXL = "canceled", REJ = "rejected" }
 unit = { "1" = "1m", D = "1d" }
 adj = { Y = "adjusted", N = "unadjusted" }

@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn a_placement_may_take_the_symbol_from_its_request() {
         let text = sample_with(
-            "reference = \"{branch}:{order_id}\"",
+            "reference = \"{branch}:{symbol}:{order_id}\"",
             "reference = \"{symbol}:{order_id}\"",
         )
         .replace("org_no = \"{branch}\", ", "");
@@ -760,7 +760,7 @@ mod tests {
         let text = SAMPLE.replacen("org_no = \"branch\", code", "code", 1);
         assert_eq!(codes(&text), [Code::MissingWord]);
         let borrowed = sample_with(
-            "reference = \"{branch}:{order_id}\"",
+            "reference = \"{branch}:{symbol}:{order_id}\"",
             "reference = \"{symbol}:{order_id}\"",
         )
         .replace("org_no = \"{branch}\", ", "");
