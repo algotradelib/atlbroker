@@ -1,6 +1,5 @@
 # Korea Investment & Securities, domestic stocks, as the library's built-in (brokers/kis).
 name = "kis"
-doc = "KIS Open API, 한국투자증권_오픈API_전체문서_20261208"
 
 [market]
 country = "KR"
@@ -68,14 +67,12 @@ max_pages = 50
 ends = "partial"
 
 [token]
-doc = "접근토큰발급(P)"
 method = "POST"
 path = "/oauth2/tokenP"
 request = { grant_type = "client_credentials", appkey = "{login.app_key}", appsecret = "{login.app_secret}" }
 response = { access_token = "token", expires_in = "expires_in", access_token_token_expired = "expires_at YYYY-MM-DD HH:mm:ss" }
 
 [quote]
-doc = "주식현재가 시세"
 method = "GET"
 path = "/uapi/domestic-stock/v1/quotations/inquire-price"
 headers = { tr_id = "FHKST01010100" }
@@ -83,7 +80,6 @@ request = { FID_COND_MRKT_DIV_CODE = "{option.market_tape}", FID_INPUT_ISCD = "{
 response.output = { stck_shrn_iscd = "symbol", stck_prpr = "price" }
 
 [bars]
-doc = "국내주식기간별시세(일_주_월_년)"
 method = "GET"
 path = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice"
 headers = { tr_id = "FHKST03010100" }
@@ -93,7 +89,6 @@ response.output2 = { stck_bsop_date = "date YYYYMMDD", stck_oprc = "open unless 
 skip = { stck_bsop_date = "" }
 
 [bars."1m today"]
-doc = "주식당일분봉조회"
 path = "/uapi/domestic-stock/v1/quotations/inquire-time-itemchartprice"
 headers = { tr_id = "FHKST03010200" }
 paging = "back_day"
@@ -101,7 +96,6 @@ request = { FID_COND_MRKT_DIV_CODE = "{option.market_tape}", FID_INPUT_ISCD = "{
 response.output2 = { stck_bsop_date = "date YYYYMMDD", stck_cntg_hour = "time HHmmss", stck_oprc = "open unless mod_yn=Y", stck_hgpr = "high", stck_lwpr = "low", stck_prpr = "close", cntg_vol = "volume", acml_tr_pbmn = "traded_value" }
 
 [bars."1m"]
-doc = "주식일별분봉조회"
 path = "/uapi/domestic-stock/v1/quotations/inquire-time-dailychartprice"
 headers = { tr_id = "FHKST03010230" }
 paging = "back_day"
@@ -109,7 +103,6 @@ request = { FID_COND_MRKT_DIV_CODE = "{option.market_tape}", FID_INPUT_ISCD = "{
 response.output2 = { stck_bsop_date = "date YYYYMMDD", stck_cntg_hour = "time HHmmss", stck_oprc = "open unless mod_yn=Y", stck_hgpr = "high", stck_lwpr = "low", stck_prpr = "close", cntg_vol = "volume", acml_tr_pbmn = "traded_value" }
 
 [holdings]
-doc = "주식잔고조회"
 method = "GET"
 path = "/uapi/domestic-stock/v1/trading/inquire-balance"
 headers = { tr_id = { real = "TTTC8434R", demo = "VTTC8434R" } }
@@ -120,7 +113,6 @@ totals = { page = "last", KRW = { purchase_value = "output2.0.pchs_amt_smtl_amt"
 sellable = "whole holding"
 
 [instrument]
-doc = "주식기본조회"
 method = "GET"
 path = "/uapi/domestic-stock/v1/quotations/search-stock-info"
 headers = { tr_id = "CTPF1002R" }
@@ -128,7 +120,6 @@ request = { PRDT_TYPE_CD = "300", PDNO = "{symbol}" }
 response.output = { prdt_name = "name", prdt_eng_name = "english_name", std_pdno = "isin", mket_id_cd = "segment", scty_grp_id_cd = "security_type" }
 
 [buying_power]
-doc = "매수가능조회"
 method = "GET"
 path = "/uapi/domestic-stock/v1/trading/inquire-psbl-order"
 headers = { tr_id = { real = "TTTC8908R", demo = "VTTC8908R" } }
@@ -136,7 +127,6 @@ request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_prod
 response.output = { nrcvb_buy_amt = "cash" }
 
 [place]
-doc = "주식주문(현금)"
 method = "POST"
 path = "/uapi/domestic-stock/v1/trading/order-cash"
 headers = { tr_id = { real = { buy = "TTTC0012U", sell = "TTTC0011U" }, demo = { buy = "VTTC0012U", sell = "VTTC0011U" } } }
@@ -154,7 +144,6 @@ throttled = { status = "2xx", msg_cd = ["EGW00201", "EGW00215"], as = "rate limi
 
 # The placed quantity with QTY_ALL_ORD_YN Y; the built-in sends the remaining quantity.
 [cancel]
-doc = "주식주문(정정취소)"
 method = "POST"
 path = "/uapi/domestic-stock/v1/trading/order-rvsecncl"
 headers = { tr_id = { real = "TTTC0013U", demo = "VTTC0013U" } }
@@ -166,7 +155,6 @@ declined = { status = 200, rt_cd = { demo = "1" }, msg_cd = { demo = ["40330000"
 throttled = { status = "2xx", msg_cd = ["EGW00201", "EGW00215"], as = "rate limit" }
 
 [working_orders]
-doc = "주식정정취소가능주문조회"
 method = "GET"
 path = "/uapi/domestic-stock/v1/trading/inquire-psbl-rvsecncl"
 headers = { tr_id = "TTTC0084R" }
@@ -177,7 +165,6 @@ status = [{ compare = "filled > 0", is = "partially filled" }, { is = "open" }]
 
 # Demo has no TTTC0084R: today's unfilled orders from the daily inquiry.
 [working_orders.demo]
-doc = "주식일별주문체결조회"
 path = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
 headers = { tr_id = "VTTC0081R" }
 request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_product_code}", INQR_STRT_DT = "{now YYYYMMDD}", INQR_END_DT = "{now YYYYMMDD}", SLL_BUY_DVSN_CD = "00", PDNO = "", ORD_GNO_BRNO = "", ODNO = "", CCLD_DVSN = "02", INQR_DVSN = "00", INQR_DVSN_1 = "", INQR_DVSN_3 = "00", EXCG_ID_DVSN_CD = "KRX", CTX_AREA_FK100 = "", CTX_AREA_NK100 = "" }
@@ -185,7 +172,6 @@ response.output1 = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol"
 skip = { rmn_qty = "0" }
 
 [order_history]
-doc = "주식일별주문체결조회"
 method = "GET"
 path = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
 headers = { tr_id = { real = "TTTC0081R", demo = "VTTC0081R" } }

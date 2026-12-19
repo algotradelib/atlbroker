@@ -1,6 +1,5 @@
 # Binance Spot on its testnet, as algotradelib's built-in broker.
 name = "binance"
-doc = "Binance Spot testnet REST API (docs/api/binance/testnet/rest-api.md)"
 
 [market]
 country = "KR"
@@ -40,7 +39,6 @@ page_size = 1000
 reference = "{symbol}:{order_id}"
 
 [quote]
-doc = "Symbol price ticker"
 method = "GET"
 path = "/api/v3/ticker/price"
 signed = false
@@ -49,7 +47,6 @@ request = { symbols = "[\"{symbol}\"]" }
 response."[last symbol={symbol}]" = { symbol = "symbol", price = "price" }
 
 [bars]
-doc = "Kline/Candlestick data"
 method = "GET"
 path = "/api/v3/klines"
 signed = false
@@ -61,7 +58,6 @@ request = { symbol = "{symbol}", interval = "{interval}", endTime = "{before epo
 response = { "0" = "time epoch ms", "1" = "open", "2" = "high", "3" = "low", "4" = "close", "5" = "volume", "7" = "traded_value" }
 
 [holdings]
-doc = "Account information"
 method = "GET"
 path = "/api/v3/account"
 headers = { X-MBX-APIKEY = "{login.api_key}" }
@@ -71,7 +67,6 @@ response.balances = { asset = "symbol {}USDT", free = ["sellable", "quantity"], 
 skip = { asset = "USDT" }
 
 [instrument]
-doc = "Exchange information"
 method = "GET"
 path = "/api/v3/exchangeInfo"
 signed = false
@@ -81,7 +76,6 @@ response."symbols[first symbol={symbol}]" = { symbol = "symbol", baseAsset = "en
 constant = { segment = "BINANCE", security_type = "crypto" }
 
 [buying_power]
-doc = "Account information"
 method = "GET"
 path = "/api/v3/account"
 headers = { X-MBX-APIKEY = "{login.api_key}" }
@@ -90,7 +84,6 @@ request = { omitZeroBalances = "true", timestamp = "{now epoch ms}" }
 response."balances[last asset={currency}]" = { free = "cash" }
 
 [place]
-doc = "New order"
 method = "POST"
 path = "/api/v3/order"
 headers = { X-MBX-APIKEY = "{login.api_key}" }
@@ -109,7 +102,6 @@ key = { status = "4xx", code = [-2014, -2015], as = "authentication" }
 declined = { status = "4xx" }
 
 [cancel]
-doc = "Cancel order"
 method = "DELETE"
 path = "/api/v3/order"
 headers = { X-MBX-APIKEY = "{login.api_key}" }
@@ -125,7 +117,6 @@ key = { status = "4xx", code = [-2014, -2015], as = "authentication" }
 declined = { status = "4xx" }
 
 [working_orders]
-doc = "Current open orders"
 method = "GET"
 path = "/api/v3/openOrders"
 headers = { X-MBX-APIKEY = "{login.api_key}" }

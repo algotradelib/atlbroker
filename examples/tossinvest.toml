@@ -1,6 +1,5 @@
-# Toss Securities, from docs/api/tossinvest/tossinvest-open-api.json and the library's built-in (brokers/tossinvest).
+# Toss Securities, as the library's built-in (brokers/tossinvest).
 name = "tossinvest"
-doc = "Toss Securities Open API"
 
 # krx::MARKET: KRX and NXT as one instrument, 09:00-15:30 KST.
 [market]
@@ -52,7 +51,6 @@ always = true
 carry = { cursor = "result.nextCursor" }
 
 [token]
-doc = "OAuth2 액세스 토큰 발급"
 method = "POST"
 path = "/oauth2/token"
 body = "form"
@@ -60,14 +58,12 @@ request = { grant_type = "client_credentials", client_id = "{login.client_id}", 
 response = { access_token = "token", expires_in = "expires_in" }
 
 [quote]
-doc = "현재가 조회"
 method = "GET"
 path = "/api/v1/prices"
 request = { symbols = "{symbol}" }
 response."result.0" = { symbol = "symbol", lastPrice = "price", currency = "currency", timestamp = "time RFC 3339" }
 
 [bars]
-doc = "캔들 차트 조회"
 method = "GET"
 path = "/api/v1/candles"
 paging = "candles"
@@ -79,7 +75,6 @@ response.result.candles = { timestamp = "time RFC 3339", openPrice = "open", hig
 stamp = "close"
 
 [holdings]
-doc = "보유 주식 조회"
 method = "GET"
 path = "/api/v1/holdings"
 headers = { X-Tossinvest-Account = "{option.account}" }
@@ -87,14 +82,12 @@ response.result.items = { symbol = "symbol", name = "name", quantity = "quantity
 totals = { KRW = { purchase_value = "result.totalPurchaseAmount.krw", market_value = "result.marketValue.amount.krw", profit_loss = "result.profitLoss.amount.krw" }, USD = { purchase_value = "result.totalPurchaseAmount.usd", market_value = "result.marketValue.amount.usd", profit_loss = "result.profitLoss.amount.usd" } }
 
 [instrument]
-doc = "종목 기본 정보 조회"
 method = "GET"
 path = "/api/v1/stocks"
 request = { symbols = "{symbol}" }
 response."result.0" = { symbol = "symbol", name = "name", englishName = "english_name", isinCode = "isin", market = "segment", securityType = "security_type", status = "listing" }
 
 [buying_power]
-doc = "매수 가능 금액 조회"
 method = "GET"
 path = "/api/v1/buying-power"
 headers = { X-Tossinvest-Account = "{option.account}" }
@@ -104,7 +97,6 @@ response.result = { cashBuyingPower = "cash", currency = "currency" }
 
 # timeInForce carries the session: DAY is the regular session.
 [place]
-doc = "주문 생성"
 method = "POST"
 path = "/api/v1/orders"
 headers = { X-Tossinvest-Account = "{option.account}" }
@@ -119,7 +111,6 @@ rate_limited = { status = 429, as = "rate limit" }
 
 # The reply's orderId names the cancellation, not the order.
 [cancel]
-doc = "주문 취소"
 method = "POST"
 path = "/api/v1/orders/{orderId}/cancel"
 headers = { X-Tossinvest-Account = "{option.account}" }
@@ -131,7 +122,6 @@ rate_limited = { status = 429, as = "rate limit" }
 
 # OPEN returns every open order and ignores cursor and limit.
 [working_orders]
-doc = "주문 목록 조회"
 method = "GET"
 path = "/api/v1/orders"
 headers = { X-Tossinvest-Account = "{option.account}" }
@@ -140,7 +130,6 @@ response.result.orders = { orderId = "order_id", symbol = "symbol", side = "side
 
 # CLOSED lists ended orders, as the built-in's history does.
 [order_history]
-doc = "주문 목록 조회"
 method = "GET"
 path = "/api/v1/orders"
 headers = { X-Tossinvest-Account = "{option.account}" }

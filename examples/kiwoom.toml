@@ -1,6 +1,5 @@
 # Kiwoom domestic stocks, from kiwoom-rest-api-spec.json and the library's built-in client.
 name = "kiwoom"
-doc = "Kiwoom Securities REST API, domestic stocks"
 
 [market]
 country = "KR"
@@ -52,7 +51,6 @@ max_pages = 50
 always = true
 
 [token]
-doc = "au10001"
 method = "POST"
 path = "/oauth2/token"
 request = { grant_type = "client_credentials", appkey = "{login.appkey}", secretkey = "{login.secretkey}" }
@@ -60,7 +58,6 @@ response = { token = "token", expires_dt = "expires_at YYYYMMDDHHmmss required" 
 ok = { return_code = [0, "0"] }
 
 [quote]
-doc = "ka10007"
 method = "POST"
 path = "/api/dostk/mrkcond"
 headers = { api-id = "ka10007" }
@@ -68,7 +65,6 @@ request = { stk_cd = "{symbol}" }
 response = { cur_prc = "price unsigned", trde_qty = "volume unsigned", date = "date YYYYMMDD", tm = "time HHmmss", sel_1bid = "ask unsigned", sel_1bid_req = "ask_quantity unsigned", buy_1bid = "bid unsigned", buy_1bid_req = "bid_quantity unsigned" }
 
 [bars]
-doc = "ka10081"
 method = "POST"
 path = "/api/dostk/chart"
 paging = "bars"
@@ -81,13 +77,11 @@ response.stk_dt_pole_chart_qry = { dt = "date YYYYMMDD", open_pric = "open unsig
 cursor = "oldest"
 
 [bars."1m"]
-doc = "ka10080"
 headers = { api-id = "ka10080" }
 request = { stk_cd = "{symbol}", tic_scope = "1", upd_stkpc_tp = "{adjusted}", base_dt = "{before YYYYMMDD or today}" }
 response.stk_min_pole_chart_qry = { cntr_tm = "time YYYYMMDDHHmmss", open_pric = "open unsigned optional", high_pric = "high unsigned", low_pric = "low unsigned", cur_prc = "close unsigned", trde_qty = "volume unsigned" }
 
 [holdings]
-doc = "kt00018"
 method = "POST"
 path = "/api/dostk/acnt"
 paging = "cont"
@@ -102,7 +96,6 @@ unique = "symbol"
 rows = "optional"
 
 [instrument]
-doc = "ka10100"
 method = "POST"
 path = "/api/dostk/stkinfo"
 headers = { api-id = "ka10100" }
@@ -111,7 +104,6 @@ response = { name = "name", marketCode = "segment", auditInfo = "listing" }
 constant = { security_type = "stock" }
 
 [buying_power]
-doc = "kt00001"
 method = "POST"
 path = "/api/dostk/acnt"
 headers = { api-id = "kt00001" }
@@ -119,7 +111,6 @@ request = { qry_tp = "3" }
 response = { "100stk_ord_alow_amt" = "cash" }
 
 [place]
-doc = "kt10000, kt10001"
 method = "POST"
 path = "/api/dostk/ordr"
 headers = { api-id = { buy = "kt10000", sell = "kt10001" } }
@@ -137,7 +128,6 @@ login = { status = "2xx", return_code = ["1512", 1512, "1513", 1513, "1514", 151
 invalid = { status = "2xx", return_code = ["1501", 1501, "1504", 1504, "1505", 1505, "1511", 1511, "1517", 1517, "1901", 1901, "1902", 1902, "1903", 1903, "8104", 8104, "8200", 8200] }
 
 [cancel]
-doc = "kt10003"
 method = "POST"
 path = "/api/dostk/ordr"
 headers = { api-id = "kt10003" }
@@ -153,7 +143,6 @@ login = { status = "2xx", return_code = ["1512", 1512, "1513", 1513, "1514", 151
 invalid = { status = "2xx", return_code = ["1501", 1501, "1504", 1504, "1505", 1505, "1511", 1511, "1517", 1517, "1901", 1901, "1902", 1902, "1903", 1903, "8104", 8104, "8200", 8200] }
 
 [working_orders]
-doc = "ka10075"
 method = "POST"
 path = "/api/dostk/acnt"
 paging = "cont"
@@ -165,7 +154,6 @@ rows = "optional"
 status = [{ ord_stt = ["체결", "취소"], compare = "remaining > 0, filled > 0", is = "partially filled" }, { ord_stt = ["체결", "취소"], compare = "remaining > 0", is = "open" }, { read = "ord_stt" }]
 
 [order_history]
-doc = "kt00007"
 method = "POST"
 path = "/api/dostk/acnt"
 paging = "cont"

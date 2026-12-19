@@ -1,6 +1,5 @@
 # Alpaca, from its Trading API and Market Data API OpenAPI files; it behaves as the library's built-in.
 name = "alpaca"
-doc = "Alpaca Trading API and Market Data API"
 
 [market]
 country = "US"
@@ -54,7 +53,6 @@ page_size = 500
 full_page = 500
 
 [quote]
-doc = "Latest trade (single symbol)"
 host = "data"
 method = "GET"
 path = "/v2/stocks/{symbol}/trades/latest"
@@ -62,7 +60,6 @@ request = { symbol = "{symbol}", feed = "iex" }
 response.trade = { p = "price", t = "time RFC 3339" }
 
 [bars]
-doc = "Historical bars (single symbol)"
 host = "data"
 method = "GET"
 path = "/v2/stocks/{symbol}/bars"
@@ -76,7 +73,6 @@ rows = "optional or null"
 max_count = 9999
 
 [holdings]
-doc = "All Open Positions"
 method = "GET"
 path = "/v2/positions"
 sellable = "whole holding"
@@ -87,7 +83,6 @@ unique = "symbol"
 response = { symbol = "symbol", qty = "quantity", qty_available = "sellable", avg_entry_price = "average_price", current_price = "last_price", market_value = "market_value", unrealized_pl = "profit_loss", cost_basis = "purchase_value", unrealized_plpc = "return" }
 
 [instrument]
-doc = "Get an Asset by ID or Symbol"
 method = "GET"
 path = "/v2/assets/{symbol_or_asset_id}"
 request = { symbol_or_asset_id = "{symbol}" }
@@ -96,7 +91,6 @@ constant = { listing = "active" }
 require = { symbol = "{symbol}", class = "us_equity", status = "active", tradable = true, exchange = ["AMEX", "ARCA", "BATS", "NYSE", "NASDAQ", "NYSEARCA", "TXSE"] }
 
 [place]
-doc = "Create an Order"
 method = "POST"
 path = "/v2/orders"
 request = { symbol = "{symbol}", qty = "{quantity}", side = "{side}", type = "{order_type}", time_in_force = "day", limit_price = "{price?}" }
@@ -136,7 +130,6 @@ as = "cancelled"
 
 # 204 No Content, also for an order already canceled.
 [cancel]
-doc = "Delete Order by ID"
 method = "DELETE"
 path = "/v2/orders/{order_id}"
 request = { order_id = "{order_id}" }
@@ -147,7 +140,6 @@ gateway = { status = 401, as = "authentication" }
 not_cancelable = { status = 422, code = [42210000] }
 
 [working_orders]
-doc = "Get All Orders"
 method = "GET"
 path = "/v2/orders"
 paging = "open"
@@ -160,7 +152,6 @@ response = { id = "order_id", symbol = "symbol", side = "side", type = "order_ty
 constant = { session = "regular" }
 
 [order_history]
-doc = "Get All Orders"
 method = "GET"
 path = "/v2/orders"
 paging = "until"

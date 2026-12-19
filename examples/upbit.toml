@@ -1,6 +1,5 @@
 # Upbit, KRW markets, written from docs.upbit.com/kr; there is no demo server.
 name = "upbit"
-doc = "Upbit Open API, KRW market"
 
 # Crypto in won, traded all day; the history's days are UTC days.
 [market]
@@ -47,7 +46,6 @@ reference = "{order_id}"
 unique_references = true
 
 [quote]
-doc = "페어 단위 현재가 조회"
 method = "GET"
 path = "/v1/ticker"
 signed = false
@@ -57,7 +55,6 @@ response."[last market={symbol}]" = { market = "symbol", trade_price = "price", 
 
 # Upbit's to is exclusive, so the newest bar asked for is sent one second on, and a bar at or after it fails the page; a page is always 200.
 [bars]
-doc = "분(Minute) 캔들 조회"
 method = "GET"
 path = "/v1/candles/minutes/{unit}"
 signed = false
@@ -70,13 +67,11 @@ later = "fails"
 adjusted = false
 
 [bars."1d"]
-doc = "일(Day) 캔들 조회"
 path = "/v1/candles/days"
 request = { market = "{symbol}", to = "{before + 1s RFC 3339?}", count = "200" }
 
 # balance is unlocked; resting sells' coins are in locked.
 [holdings]
-doc = "포켓 잔고 조회"
 method = "GET"
 path = "/v1/accounts"
 sellable = "whole holding"
@@ -85,7 +80,6 @@ keep = { symbol = "valid", compare = "quantity > 0" }
 response = { currency = "symbol KRW-{}", balance = ["sellable", "quantity"], locked = "quantity", avg_buy_price = "average_price when unit_currency=KRW" }
 
 [instrument]
-doc = "페어 목록 조회"
 method = "GET"
 path = "/v1/market/all"
 signed = false
@@ -95,7 +89,6 @@ response."[first market={symbol}]" = { market = "symbol", korean_name = "name", 
 constant = { segment = "UPBIT", security_type = "crypto", listing = "active" }
 
 [buying_power]
-doc = "포켓 잔고 조회"
 method = "GET"
 path = "/v1/accounts"
 no_match = "zero"
@@ -103,7 +96,6 @@ response."[last currency={currency}]" = { balance = "cash" }
 
 # time_in_force goes with a limit, ioc and fok only; every order cancels a crossing order of the account's own.
 [place]
-doc = "주문 생성"
 method = "POST"
 path = "/v1/orders"
 request = { market = "{symbol}", side = "{side}", volume = "{quantity}", price = "{price?}", ord_type = "{order_type}", time_in_force = { limit = "{time_in_force}" }, smp_type = "cancel_taker" }
@@ -122,7 +114,6 @@ login = { status = 401, code = ["invalid_query_payload", "jwt_verification", "ex
 scope = { status = 403, code = ["out_of_scope"], as = "authentication" }
 
 [cancel]
-doc = "개별 주문 취소 접수"
 method = "DELETE"
 path = "/v1/order"
 request = { uuid = "{order_id}" }
@@ -136,7 +127,6 @@ login = { status = 401, code = ["invalid_query_payload", "jwt_verification", "ex
 scope = { status = 403, code = ["out_of_scope"], as = "authentication" }
 
 [working_orders]
-doc = "체결 대기 주문 목록 조회"
 method = "GET"
 path = "/v1/orders/open"
 paging = "pages"
@@ -150,7 +140,6 @@ keep = { symbol = "valid" }
 status = [{ state = ["wait", "watch"], compare = "filled > 0", is = "partially filled" }, { read = "state" }]
 
 [order_history]
-doc = "종료 주문 목록 조회"
 method = "GET"
 path = "/v1/orders/closed"
 paging = "full"
