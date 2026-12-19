@@ -29,6 +29,7 @@ endforeach()
 
 add_executable(test-sample test-sample.cpp)
 target_include_directories(test-sample PRIVATE ${ATLBROKER_OUT})
-target_link_libraries(test-sample PRIVATE Catch2::Catch2WithMain)
+# The library first: a Catch2 from a shared prefix (Homebrew) would put that prefix's algotradelib ahead of it.
 atlbroker_test_target(test-sample)
+target_link_libraries(test-sample PRIVATE Catch2::Catch2WithMain)
 add_test(NAME test-sample COMMAND test-sample)
