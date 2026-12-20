@@ -1689,7 +1689,7 @@ TEST_CASE("calendar rows open or close by a field over pages and the last answer
   script->add(200, R"({"result":"0","data":{"days":[{"bas_dt":"x"},7]}})", {{"tr-cont", "M"}, {"day-key", "K2"}});
   script->add(
     200,
-    R"({"result":"0","data":{"days":[)" + row("20260303", "N") + "," + row("20260302", "Y") +
+    R"({"result":"0","data":{"days":[)" + row("20260304", "N") + "," + row("20260302", "Y") +
       R"(,{"bas_dt":"2026-03-04"}]}})"
   );
   const auto read = client->calendar();
@@ -1699,12 +1699,12 @@ TEST_CASE("calendar rows open or close by a field over pages and the last answer
   const auto& days = read.value().days_;
   REQUIRE(days.size() == 2);
   CHECK((days[0].date_ == day && days[0].open_ && !days[0].regular_));
-  CHECK((days[1].date_ == atl::Date{2026, 3, 3} && !days[1].open_));
+  CHECK((days[1].date_ == atl::Date{2026, 3, 4} && !days[1].open_));
   CHECK(read.value().unreadable_days_ == 3);
-  REQUIRE(client->calendar(atl::Date{2026, 3, 3}));
+  REQUIRE(client->calendar(atl::Date{2026, 3, 4}));
   CHECK(script->sent_.size() == 2);
-  script->add(200, R"({"result":"0","data":{"days":[)" + row("20260310", "X") + "]}}");
-  CHECK(!client->calendar(atl::Date{2026, 3, 10}));
+  script->add(200, R"({"result":"0","data":{"days":[)" + row("20260303", "X") + "]}}");
+  CHECK(!client->calendar(atl::Date{2026, 3, 3}));
   CHECK(client->calendar(day));
   CHECK(script->sent_.size() == 3);
 }
