@@ -128,61 +128,6 @@ impl Spec {
         self.calendar.as_ref().is_some_and(|k| k.demo.is_some())
     }
 
-    /// The bars call for an interval and environment, a bound today or another day, chosen as the runtime chooses.
-    fn bars_for(&self, interval: &str, env: &str, today: bool) -> Option<&Call> {
-        let bars = self.call(Op::Bars)?;
-        let holds = |c: &&Call| {
-            c.when.env.is_none_or(|e| e == env)
-                && c.when.interval.as_deref().is_none_or(|i| i == interval)
-                && (!c.when.today || today)
-        };
-        Some(bars.cases.iter().find(holds).unwrap_or(bars))
-    }
-
-    /// The market's intervals a read by count serves: none of their bars calls pages back within one day.
-    pub fn count_intervals(&self) -> Vec<&str> {
-        let within_day = |c: &Call| {
-            c.paging
-                .as_ref()
-                .and_then(|(name, _)| self.paging.iter().find(|p| &p.name == name))
-                .is_some_and(|p| p.back.is_some_and(|(_, same_day)| same_day))
-        };
-        self.market
-            .intervals
-            .iter()
-            .map(String::as_str)
-            .filter(|i| {
-                !self.environments.iter().any(|env| {
-                    [false, true]
-                        .into_iter()
-                        .any(|today| self.bars_for(i, env, today).is_some_and(within_day))
-                })
-            })
-            .collect()
-    }
-
-    /// Whether a fetch prefers the demo login for bars: the bars call and each of its cases go to a host whose real
-    /// and demo URLs are one.
-    pub fn demo_bars(&self) -> bool {
-        let shared = |c: &Call| {
-            let name = c.host.as_ref().map_or("rest", |(h, _)| h.as_str());
-            self.hosts.iter().find(|h| h.name == name).is_some_and(|host| {
-                let at = |env: &str| {
-                    host.urls
-                        .iter()
-                        .find(|(e, _)| *e == Some(env))
-                        .or_else(|| host.urls.iter().find(|(e, _)| e.is_none()))
-                        .map(|(_, u)| u)
-                };
-                at("real").is_some() && at("real") == at("demo")
-            })
-        };
-        ["real", "demo"].iter().all(|e| self.environments.contains(e))
-            && self
-                .call(Op::Bars)
-                .is_some_and(|bars| shared(bars) && bars.cases.iter().all(shared))
-    }
-
     /// The table a reply field reads through: `CALL.FIELD` where the spec has one, else the field's.
     pub fn reply_table(&self, op: Option<Op>, field: &str) -> String {
         let own = format!("{}.{field}", op.map_or("token", Op::name));
