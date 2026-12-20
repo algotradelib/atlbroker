@@ -56,7 +56,7 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 - Where `check` needs a value the document does not give, stop there: leave the draft, the diagnostic and one specific question for the operator.
   Never present that draft as usable.
 - A reply field the document marks required is required in the spec too (`atlbroker reference replies`, "Words" and `ok`), an acknowledgement's fields above all.
-- A step the document requires before a call, which the format cannot perform (a read before a cancel), stops that operation the same way: the draft says it is blocked, on the closing list.
+- A step the document requires before a call, which the format cannot perform (a read before a cancel), leaves the call mapped: the closing list names the step and says the operation is unverified for unattended use while the step is unmet.
 - Every value carries a short source locator: in its section's `doc`, or on the closing list (a page, a sheet and row, a schema name, an example).
   A value without one is a guess: take it out.
 - Map each listing to the document's call for the orders the generated client places, and check what it covers against what `atlbroker reference calls` asks: every open order of the account, and every order in the asked dates, in each environment.
