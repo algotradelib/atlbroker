@@ -201,6 +201,8 @@ response.output = { bass_dt = "date YYYYMMDD" }
 open = { opnd_yn = "Y" }
 closed = { opnd_yn = "N" }
 reuse = true
+# 모의투자 미지원
+demo = "unsupported"
 
 [values]
 FID_PERIOD_DIV_CODE = { D = "1d" }
