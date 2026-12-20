@@ -11,8 +11,7 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 ## 1. The target
 
 - Settle first what the task asks for: the market (country, venue, currency), the environments (`real`, `demo`), and the sections.
-  The nine operations are required: quote, bars, holdings, instrument, buying power, place, cancel, working orders, order history.
-  `[buying_power]` may be left out, and `[calendar]` is optional: write them when the task asks for them.
+  `atlbroker reference calls` lists the operations' sections; the task decides whether the spec has `[buying_power]` and `[calendar]`.
   Use the names the task gives for the spec, its login fields, options and environments, exactly.
 - One spec file: `NAME.toml`, or the `[api]` table of cmdatl's `broker.toml` (`atlbroker reference spec-file`).
 - Read `atlbroker reference` (the index) first, then the chapter for the part at hand:
