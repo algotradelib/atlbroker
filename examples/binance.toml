@@ -131,6 +131,12 @@ average = 8
 [order_history]
 incomplete = "Binance's order history is asked per symbol"
 
+# Three UTC days from yesterday, as the built-in.
+[calendar]
+open = "always"
+covers = 3
+earlier = 1
+
 [values]
 "instrument.status" = { TRADING = "active" }
 side = { BUY = "buy", SELL = "sell" }

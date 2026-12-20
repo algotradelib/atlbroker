@@ -137,6 +137,15 @@ paging = "orders"
 request = { status = "CLOSED", from = "{from YYYY-MM-DD}", to = "{to YYYY-MM-DD}" }
 response.result.orders = { orderId = "order_id", symbol = "symbol", side = "side", orderType = "order_type", timeInForce = ["time_in_force", "session"], status = "status", price = "price", quantity = "quantity", "execution.filledQuantity" = "filled", "execution.averageFilledPrice" = "average_price", orderedAt = "ordered_at RFC 3339", orderAmount = "amount", canceledAt = "canceled_at RFC 3339", "execution.filledAmount" = "filled_amount", "execution.commission" = "commission", "execution.tax" = "tax", "execution.filledAt" = "filled_at RFC 3339", currency = "currency" }
 
+[calendar]
+method = "GET"
+path = "/api/v1/market-calendar/KR"
+request = { date = "{from YYYY-MM-DD}" }
+days = { "result.previousBusinessDay" = "open", "result.today" = "read", "result.nextBusinessDay" = "open" }
+response = { date = "date YYYY-MM-DD" }
+open = { integrated = { is = "object" } }
+closed = { integrated = { is = "null" } }
+
 [values]
 side = { BUY = "buy", SELL = "sell" }
 orderType = { LIMIT = "limit", MARKET = "market" }

@@ -66,6 +66,16 @@ always = true
 max_pages = 50
 ends = "partial"
 
+# The holiday list: tr_cont as above, at most 20 pages, ending at a page with no row.
+[paging.holiday]
+request = { "headers.tr_cont" = { first = "", next = "N" } }
+more = { "headers.tr_cont" = ["F", "M"] }
+last = "other"
+absent = "last"
+carry = { CTX_AREA_FK = "ctx_area_fk", CTX_AREA_NK = "ctx_area_nk" }
+max_pages = 20
+ends = "partial"
+
 [token]
 method = "POST"
 path = "/oauth2/tokenP"
@@ -180,6 +190,17 @@ request = { CANO = "{login.account_number}", ACNT_PRDT_CD = "{login.account_prod
 response.output1 = { odno = "order_id", ord_gno_brno = "branch", pdno = "symbol", prdt_name = "name", sll_buy_dvsn_cd = "side", ord_dvsn_cd = ["order_type", "time_in_force", "session"], ord_qty = "quantity", ord_unpr = "price unless 0", tot_ccld_qty = "filled", tot_ccld_amt = "filled_amount", stpm_cndt_pric = "trigger_price unless 0", excg_id_dvsn_Cd = "venue", avg_prvs = "average_price unless 0", ord_dt = "date YYYYMMDD", ord_tmd = "time HHmmss", rmn_qty = "remaining", rjct_qty = "rejected" }
 # KIS states no status: derive_order_status.
 status = [{ compare = "rejected > 0, filled = 0", is = "rejected" }, { cncl_yn = "Y", is = "canceled" }, { compare = "remaining = 0, filled < quantity", is = "canceled" }, { compare = "filled = 0", is = "open" }, { compare = "filled = quantity", is = "filled" }, { is = "partially filled" }]
+
+[calendar]
+method = "GET"
+path = "/uapi/domestic-stock/v1/quotations/chk-holiday"
+headers = { tr_id = "CTCA0903R" }
+paging = "holiday"
+request = { BASS_DT = "{from YYYYMMDD}", CTX_AREA_NK = "", CTX_AREA_FK = "" }
+response.output = { bass_dt = "date YYYYMMDD" }
+open = { opnd_yn = "Y" }
+closed = { opnd_yn = "N" }
+reuse = true
 
 [values]
 FID_PERIOD_DIV_CODE = { D = "1d" }
