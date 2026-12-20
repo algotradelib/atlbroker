@@ -31,6 +31,8 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 ## 3. Map each operation to one call
 
 - One documented call per operation, written in the document's own names: its method and path, its fields and headers, its code lists.
+- A request sends the headers the document's own examples send for that call.
+  Its fields come from the document's parameter list for the operation, the optional ones included where they decide what the reply holds.
 - The meaning of a field is one of atlbroker's plain words (the tables of `calls` and `replies`); never write a library's enum names, and never add a policy key of your own.
 - Each section's `doc` names the operation as the document names it, and where it is in the document.
 - A code list goes into `[values]` as the document gives it, code by code.
