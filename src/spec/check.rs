@@ -51,9 +51,20 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
             "here",
         );
     }
-    let cases = spec.calls.iter().flat_map(|c| &c.cases);
+    let calendar = spec.calendar.iter().flat_map(|c| &c.call);
+    let cases = spec.calls.iter().chain(calendar.clone()).flat_map(|c| &c.cases);
     let before = spec.calls.iter().flat_map(|c| c.before.iter().map(|b| &b.call));
-    for call in spec.token.iter().chain(&spec.calls).chain(cases).chain(before) {
+    if let Some(span) = spec.calendar.as_ref().and_then(|c| c.demo) {
+        environment(spec, Some("demo"), span, &mut err);
+    }
+    for call in spec
+        .token
+        .iter()
+        .chain(&spec.calls)
+        .chain(calendar)
+        .chain(cases)
+        .chain(before)
+    {
         if let Some(span) = call.checks.on_tick
             && spec.market.price_rule.is_none()
         {
@@ -232,7 +243,10 @@ fn binds(spec: &Spec, name: &Name, op: Option<Op>, headers: bool) -> bool {
         ConfirmHighValue => op == Op::Place,
         OrderId => op == Op::Cancel,
         Branch => op == Op::Cancel && spec.reference.parts.contains(&"branch"),
-        From | To => op == Op::OrderHistory,
+        From => matches!(op, Op::OrderHistory | Op::Calendar),
+        To => {
+            op == Op::OrderHistory || op == Op::Calendar && spec.calendar.as_ref().is_some_and(|c| c.covers.is_some())
+        }
     }
 }
 

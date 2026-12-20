@@ -1,0 +1,72 @@
+# A calendar that closes unlisted dates, over pages.
+name = "ui"
+
+[market]
+country = "KR"
+venue = "KRX"
+currency = "KRW"
+intervals = ["1d"]
+
+[hosts]
+rest = "https://api.ui.test"
+
+[response]
+ok = { status = "2xx" }
+code = "code"
+
+[quote]
+method = "GET"
+path = "/quote"
+request = { symbol = "{symbol}" }
+response = { price = "price" }
+
+[bars]
+method = "GET"
+path = "/bars"
+request = { symbol = "{symbol}", count = "{count}" }
+response.rows = { date = "date YYYYMMDD", open = "open", high = "high", low = "low", close = "close", volume = "volume" }
+
+[holdings]
+method = "GET"
+path = "/holdings"
+response.rows = { symbol = "symbol", quantity = "quantity" }
+
+[instrument]
+method = "GET"
+path = "/instrument"
+request = { symbol = "{symbol}" }
+
+[place]
+method = "POST"
+path = "/orders"
+request = { symbol = "{symbol}", side = "{side}", type = "{order_type}", quantity = "{quantity}", price = "{price?}" }
+response = { id = "order_id" }
+
+[cancel]
+method = "POST"
+path = "/orders/{id}/cancel"
+request = { id = "{order_id}" }
+
+[working_orders]
+method = "GET"
+path = "/orders"
+response.rows = { id = "order_id", symbol = "symbol", side = "side", quantity = "quantity" }
+
+[order_history]
+method = "GET"
+path = "/orders/history"
+request = { from = "{from YYYYMMDD}", to = "{to YYYYMMDD}" }
+response.rows = { id = "order_id", symbol = "symbol", side = "side", quantity = "quantity" }
+
+[paging.pages]
+request = { page = { first = "1", next = "+1" } }
+page_size = 2
+
+[calendar]
+method = "GET"
+path = "/calendar"
+paging = "pages"
+request = { start = "{from YYYYMMDD}", end = "{to YYYYMMDD}" }
+covers = 30
+unlisted = "closed"
+response.rows = { day = "date YYYYMMDD" }

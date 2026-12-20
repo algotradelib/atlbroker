@@ -1,0 +1,6 @@
+error[unknown-key]: [calendar] reads one reply with `unlisted` or `days`, so it has no `paging`
+  --> tests/ui/calendar-paging.toml:68:1
+   |
+68 | paging = "pages"
+   | ^^^^^^ here
+

@@ -1,5 +1,6 @@
 //! The spec: reads a broker's API spec into a checked model, as `docs/reference/` defines it.
 
+mod calendar;
 mod calls;
 mod check;
 mod hosts;
@@ -8,6 +9,7 @@ mod outcomes;
 mod tables;
 mod template;
 
+pub use calendar::Calendar;
 pub use calls::{Body, Call, Case, Field, Method, PathPiece, Require, Varied};
 pub use hosts::{Host, LoginField, Market, OptType, OptionDecl, PriceRule, Shape, minutes};
 pub use listings::{Flag, PageRequest, Paging};
@@ -30,6 +32,8 @@ pub enum Op {
     Cancel,
     WorkingOrders,
     OrderHistory,
+    /// `[calendar]`, optional and outside the profile's list.
+    Calendar,
 }
 
 impl Op {
@@ -56,6 +60,7 @@ impl Op {
             Op::Cancel => "cancel",
             Op::WorkingOrders => "working_orders",
             Op::OrderHistory => "order_history",
+            Op::Calendar => "calendar",
         }
     }
 
@@ -99,6 +104,7 @@ pub struct Spec {
     pub token: Option<Call>,
     pub calls: Vec<Call>,
     pub signing: Option<Signing>,
+    pub calendar: Option<Calendar>,
 }
 
 /// `[signing]`: how each call but those with `signed = false` is signed.
@@ -365,6 +371,7 @@ impl Reader<'_> {
             "cancel",
             "working_orders",
             "order_history",
+            "calendar",
         ];
         self.table(block, "", KEYS);
         let name = match block.get("name") {
@@ -425,6 +432,7 @@ impl Reader<'_> {
                 calls.push(self.call(e, Some(op)));
             }
         }
+        let calendar = block.get("calendar").and_then(|e| self.calendar(e));
         Spec {
             name,
             market,
@@ -440,6 +448,7 @@ impl Reader<'_> {
             token,
             calls,
             signing,
+            calendar,
         }
     }
 

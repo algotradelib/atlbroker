@@ -17,6 +17,7 @@ A spec has one section for each operation of `adapter::BasicBroker`'s profile, n
 | `[order_history]` | every order of the account between two dates |
 
 Leaving out `[buying_power]` states that the broker gives no buying power; a `[buying_power]` section without its call is refused.
+A spec may also have one `[calendar]`, the market's trading days ([The calendar](#the-calendar)); without it the header has none.
 Place and cancel send an order; they alone have a side, and they alone list refusals ([Replies](replies.md#refusals)).
 
 ## Keys
@@ -36,7 +37,7 @@ Place and cancel send an order; they alone have a side, and they alone list refu
 | `currencies` | buying power: the currencies it is priced in, `[market]`'s alone without it |
 | `unknown` | place and cancel: replies whose outcome is unknown, before any refusal ([Refusals](replies.md#refusals)) |
 | `echo` | place and cancel: reply paths and the request fields they repeat, `{ origQty = "quantity" }`; a field not sent is not compared, and with `"FIELD or absent"` the reply must then lack it; a reply that differs, as text or as a number, leaves the outcome unknown |
-| `paging` | bars, holdings and the two listings: a rule of `[paging]` |
+| `paging` | bars, holdings, the two listings and the calendar: a rule of `[paging]` |
 | `incomplete` | the two listings: why the broker cannot list every order; alone in its section |
 | `no_match` | quote, instrument and buying power: what a [row pick](replies.md#paths) with no row reads as: `fail`, `not_listed` (instrument, reached and refused as `instrument_not_listed`) or `zero` (buying power, zero in the asked currency); required with a pick |
 | `signed` | `false` for a public call that [`[signing]`](spec-file.md#signing) leaves unsigned |
@@ -121,6 +122,44 @@ The case naming the most of them is used, and a case takes keys from its call on
 
 Place and cancel are never `GET`: a client may send a `GET` again when its reply is lost, and an order must go out once.
 A path's `{field}` names a field of `request`; its value is sent in the path, as one segment, and not in the query or the body.
+
+## The calendar
+
+`[calendar]` is a read call with these keys besides those above:
+
+```toml
+[calendar]
+method = "GET"
+path = "/v3/calendar/XNYS"
+request = { start = "{from YYYY-MM-DD}", end = "{to YYYY-MM-DD}" }
+covers = 41
+earlier = 10
+unlisted = "closed"
+response.calendar = { date = "date YYYY-MM-DD", core_start = "opens_at RFC 3339", core_end = "closes_at RFC 3339" }
+```
+
+| Key | Value |
+| --- | --- |
+| `covers` | the days one request answers for, from `{from}`; `{to}` is the last of them |
+| `earlier` | with no date asked, `{from}` is today in the market less this many days; 0 by default |
+| `unlisted` | `"closed"`: a covered date no row lists is closed, and every listed row is open |
+| `open`, `closed` | [conditions](replies.md#conditions) on a row that make its day open or closed |
+| `days` | the reply's objects that are days, by path, each `"open"`, an open day, or `"read"`, read by `open` and `closed`: `{ "result.today" = "read" }` |
+| `reuse` | `true`: the last calendar answers with no request while it has a row for the first day asked |
+| `demo` | `"unsupported"`: the demo server does not serve it, so a demo login reads it through a real one |
+| `open = "always"` | no request: `covers` days from `{from}`, each open all day; it takes only `covers` and `earlier` |
+
+A row reads `date`, and may read `opens_at` and `closes_at`, the regular session, and `extended_opens_at` and `extended_closes_at`, the whole day's trading; each pair is read together, the extended one only with the regular one.
+A time without an offset is on the row's date in `[market]`'s zone.
+A calendar of another country, or of a date that is no date, is refused before sending.
+Rows are an array, as in a listing, and `paging` pages through them; or, with `days`, the objects under one parent, which must be an object.
+A named day that is absent or not an object is skipped.
+A row that is not an object, or whose `date` does not read, is counted as unreadable; with one counted, the dates `unlisted` would close stay uncovered.
+A row whose date reads but which holds neither `open` nor `closed` fails the read, and so does a date outside `covers` or one listed twice.
+A regular session stands where both its times read and it opens before it closes, and an extended one only where it holds the regular one; otherwise the day is open without them.
+Pages stop as a listing's do, and at a page with no row; a failed page fails the read.
+With `reuse`, a failed read keeps the last calendar.
+`paging` is refused beside `unlisted` or `days`, and `open` and `closed` beside `unlisted`; without `unlisted`, both are needed, and no row may hold both.
 
 ## Environments and sides
 

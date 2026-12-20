@@ -1,0 +1,6 @@
+error[overlapping-outcomes]: a row can hold both `open` and `closed` of [calendar]: state a field value that keeps them apart
+  --> tests/ui/calendar-rows.toml:67:1
+   |
+67 | closed = { open_yn = ["N", "y"] }
+   | ^^^^^^ here
+

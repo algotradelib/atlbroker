@@ -217,6 +217,13 @@ pub fn words(op: Option<Op>) -> &'static [Word] {
         Some(Op::Place) => &["order_id", "branch", "symbol"],
         Some(Op::Cancel) => &["order_id", "branch", "symbol", "time"],
         Some(Op::WorkingOrders | Op::OrderHistory) => ROWS,
+        Some(Op::Calendar) => &[
+            "date",
+            "opens_at",
+            "closes_at",
+            "extended_opens_at",
+            "extended_closes_at",
+        ],
     }
 }
 
@@ -236,12 +243,24 @@ pub fn required(op: Option<Op>) -> &'static [&'static [Word]] {
         Some(Op::Holdings) => &[&["symbol"], &["quantity"]],
         Some(Op::BuyingPower) => &[&["cash"]],
         Some(Op::WorkingOrders | Op::OrderHistory) => &[&["symbol"], &["side"], &["quantity"]],
+        Some(Op::Calendar) => &[&["date"]],
         Some(Op::Instrument | Op::Place | Op::Cancel) => &[],
     }
 }
 
 /// Words written with a format, such as `"date YYYYMMDD"`.
-const DATED: &[Word] = &["date", "time", "ordered_at", "expires_at", "canceled_at", "filled_at"];
+const DATED: &[Word] = &[
+    "date",
+    "time",
+    "ordered_at",
+    "expires_at",
+    "canceled_at",
+    "filled_at",
+    "opens_at",
+    "closes_at",
+    "extended_opens_at",
+    "extended_closes_at",
+];
 
 /// The words of a value table's kind.
 pub fn kind_words(kind: &str) -> &'static [&'static str] {

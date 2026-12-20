@@ -21,11 +21,11 @@ A value of the wrong TOML type, such as a number where a string goes.
 ### `unknown-key`
 
 A key the table does not have; the nearest known key is named.
-Also a key beside `incomplete`.
+Also a key beside `incomplete`, and in `[calendar]` a key beside `open = "always"`, `paging` beside `unlisted` or `days`, and `open` or `closed` beside `unlisted`.
 
 ### `missing-key`
 
-A required key or section is missing.
+A required key or section is missing; in `[calendar]`, `covers` with `unlisted` or `open = "always"`, and `open` and `closed` without `unlisted`.
 
 ### `unknown-value`
 
@@ -97,7 +97,7 @@ A reply field or a table entry read as a word its call or its kind does not have
 
 ### `missing-word`
 
-A call does not read a word it needs, or a part of the order's reference.
+A call does not read a word it needs, or a part of the order's reference, or half of a calendar's pair of times.
 
 ### `missing-format`
 
@@ -109,7 +109,7 @@ A condition with a wildcard, which also stands for a reply that lacks the field.
 
 ### `overlapping-outcomes`
 
-A reply could be both a success and a refusal, or a page value both says another page follows and that it is the last.
+A reply could be both a success and a refusal, or a page value both says another page follows and that it is the last, or a calendar row both open and closed.
 
 ### `misplaced-refusal`
 

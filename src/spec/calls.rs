@@ -258,7 +258,7 @@ impl Reader<'_> {
         let mut known = vec![
             "doc", "host", "method", "path", "headers", "request", "body", "response", "ok", "refused", "signed",
         ];
-        if op.is_some_and(Op::pages) {
+        if op.is_some_and(Op::pages) || op == Some(Op::Calendar) {
             known.push("paging");
         }
         if op.is_some_and(Op::is_listing) {

@@ -12,7 +12,7 @@ pub enum Lit {
     Text(String),
     /// A TOML integer or boolean: a JSON number or boolean of that text.
     Json(String),
-    /// `{ is = "text" }`: a non-empty JSON string; `absent` or `object` the same.
+    /// `{ is = "text" }`: a non-empty JSON string; `absent`, `object` or `null` the same.
     Is(String),
 }
 
@@ -25,8 +25,9 @@ pub struct Cond {
     pub lits: Vec<(Option<&'static str>, Lit)>,
 }
 
-/// The kinds `is` names: a non-empty JSON string, a missing field, an object, a JSON integer of 0 or more, a UUID.
-const KINDS: &[&str] = &["text", "absent", "object", "natural", "uuid"];
+/// The kinds `is` names: a non-empty JSON string, a missing field, an object, a JSON integer of 0 or more, a UUID, a
+/// JSON null.
+const KINDS: &[&str] = &["text", "absent", "object", "natural", "uuid", "null"];
 
 /// A reply matches when every condition holds.
 #[derive(Clone, Debug)]
@@ -208,7 +209,7 @@ impl Reader<'_> {
                             }
                             _ => self.error(
                                 Code::BadValue,
-                                "`is` is text, absent, object, natural or uuid, a list of them, and alone in its table",
+                                "`is` is text, absent, object, natural, uuid or null, a list of them, and alone in its table",
                                 k.span,
                                 "here",
                             ),
@@ -272,7 +273,7 @@ impl Reader<'_> {
                 _ => {
                     self.error(
                         Code::BadValue,
-                        "a kind in a list is `{ is = \"absent\" }`, text, object, natural or uuid",
+                        "a kind in a list is `{ is = \"absent\" }`, text, object, natural, uuid or null",
                         node.span,
                         "here",
                     );
