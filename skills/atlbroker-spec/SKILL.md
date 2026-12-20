@@ -52,7 +52,7 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 
 ## 5. What the document does not say
 
-- Never guess. Ask the operator; where no one can answer now, leave the key out, and put it on the closing list (step 9) with the behaviour that leaves, as the reference states the default.
+- Never guess. Stop and ask the operator in the conversation; where no one can answer now, leave the key out, and put it on the closing list (step 9) with the behaviour that leaves, as the reference states the default.
 - Where `check` needs a value the document does not give, stop there: leave the draft, the diagnostic and one specific question for the operator.
   Never present that draft as usable.
 - A reply field the document marks required is required in the spec too (`atlbroker reference replies`, "Words" and `ok`), an acknowledgement's fields above all.
