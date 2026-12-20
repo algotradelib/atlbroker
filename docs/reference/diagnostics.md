@@ -10,10 +10,6 @@ Each error has a stable code:
 
 The file is not valid TOML.
 
-### `api-array`
-
-`[[api]]`: a file holds one broker, as `[api]`.
-
 ### `wrong-type`
 
 A value of the wrong TOML type, such as a number where a string goes.

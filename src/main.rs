@@ -14,7 +14,7 @@ commands:
   guide                 print the agent skill for writing a spec from a broker's document
   --version             print atlbroker's version
 
-SPEC is a standalone api.toml, or cmdatl's broker.toml with an [api] table.
+SPEC is a TOML file.
 
 build's options for tools such as cmdatl:
   --cmdatl              add cmdatl's connect

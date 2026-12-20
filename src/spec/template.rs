@@ -440,7 +440,6 @@ mod tests {
         let root = crate::toml::parse(&source).unwrap();
         let mut r = Reader {
             source: &source,
-            prefix: "",
             diags: vec![],
             rows: false,
         };
@@ -472,7 +471,6 @@ mod tests {
         let root = crate::toml::parse(source).unwrap();
         let mut r = Reader {
             source,
-            prefix: "",
             diags: vec![],
             rows: false,
         };

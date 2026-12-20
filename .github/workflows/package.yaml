@@ -134,7 +134,7 @@ jobs:
             "$atlbroker" build "$spec" -o check/out.hpp
           done
           # A spec with an error exits 1 exactly: 2 is a usage or file error, 101 a crash.
-          printf '[api]\nname = 1\n' > check/invalid.toml
+          printf 'name = 1\n' > check/invalid.toml
           if "$atlbroker" check check/invalid.toml > /dev/null 2>&1; then status=0; else status=$?; fi
           if [ "$status" -ne 1 ]; then
             echo "::error::atlbroker check of an invalid spec exited $status, not 1"

@@ -134,37 +134,15 @@ impl Spec {
     }
 }
 
-/// Reads a whole file: a standalone spec, or the `[api]` table of cmdatl's `broker.toml`.
+/// Reads a whole file as the spec.
 pub fn read(root: &Node, source: &str) -> Result<Spec, Vec<Diag>> {
-    let (block, prefix, anchor) = match root.get("api") {
-        None => (root, "", root.get("name").map(|e| e.key_span).unwrap_or_default()),
-        Some(api) => match &api.value.kind {
-            Kind::Table(_) => (&api.value, "api.", api.key_span),
-            Kind::Array(_) => {
-                return Err(vec![Diag::new(
-                    Code::ApiArray,
-                    "a file holds one broker: write `[api]`, not `[[api]]`",
-                    api.key_span,
-                    "an array of tables",
-                )]);
-            }
-            _ => {
-                return Err(vec![Diag::new(
-                    Code::WrongType,
-                    format!("`api` is a table, not {}", api.value.type_name()),
-                    api.value.span,
-                    "here",
-                )]);
-            }
-        },
-    };
+    let anchor = root.get("name").map(|e| e.key_span).unwrap_or_default();
     let mut r = Reader {
         source,
-        prefix,
         diags: vec![],
         rows: false,
     };
-    let spec = r.spec(block, anchor);
+    let spec = r.spec(root, anchor);
     // A case reads its call's keys again: what they get wrong is reported once.
     let mut seen: Vec<(Code, Span)> = vec![];
     r.diags.retain(|d| {
@@ -174,7 +152,7 @@ pub fn read(root: &Node, source: &str) -> Result<Spec, Vec<Diag>> {
         new
     });
     if r.diags.is_empty() {
-        check::check(&spec, anchor, prefix, &mut r.diags);
+        check::check(&spec, anchor, &mut r.diags);
     }
     if r.diags.is_empty() { Ok(spec) } else { Err(r.diags) }
 }
@@ -182,7 +160,6 @@ pub fn read(root: &Node, source: &str) -> Result<Spec, Vec<Diag>> {
 /// Reads tables, reporting every problem it meets and going on where it can.
 pub(crate) struct Reader<'s> {
     pub source: &'s str,
-    pub prefix: &'static str,
     pub diags: Vec<Diag>,
     /// Reading a row's conditions, where `status` is a field.
     pub rows: bool,
@@ -193,12 +170,12 @@ impl Reader<'_> {
         self.diags.push(Diag::new(code, message, span, label));
     }
 
-    /// `[name]` as the user wrote it, `[api.name]` inside `broker.toml`.
+    /// `[name]` as the user wrote it.
     pub fn section(&self, path: &str) -> String {
-        match (path, self.prefix) {
-            ("", "") => "the spec".into(),
-            ("", _) => "[api]".into(),
-            _ => format!("[{}{}]", self.prefix, path),
+        if path.is_empty() {
+            "the spec".into()
+        } else {
+            format!("[{path}]")
         }
     }
 
@@ -737,32 +714,6 @@ pub(crate) mod tests {
         assert_eq!(spec.calls.len(), 9);
         assert_eq!(spec.reference.parts, ["branch", "symbol", "order_id"]);
         assert_eq!(spec.environments, ["real", "demo"]);
-    }
-
-    /// `text` as the `[api]` table of a `broker.toml`.
-    pub fn in_api(text: &str) -> String {
-        let mut out = String::from("display = \"Sample\"\n[api]\n");
-        for line in text.lines() {
-            match line.strip_prefix('[') {
-                Some(rest) => out.push_str(&format!("[api.{rest}\n")),
-                None => out.push_str(&format!("{line}\n")),
-            }
-        }
-        out
-    }
-
-    #[test]
-    fn the_api_table_reads_as_the_file() {
-        let text = in_api(SAMPLE);
-        let api = read_text(&text).unwrap();
-        assert_eq!(api.calls.len(), 9);
-        let d = read_text(&text.replace("[api.place]", "[api.plaec]")).unwrap_err();
-        assert!(d.iter().any(|d| d.message == "[api] has no key `plaec`"), "{d:?}");
-    }
-
-    #[test]
-    fn two_api_tables_are_refused() {
-        assert_eq!(codes("[[api]]\nname = \"a\"\n"), [Code::ApiArray]);
     }
 
     #[test]

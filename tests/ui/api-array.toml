@@ -1,5 +1,0 @@
-# cmdatl's broker.toml holds one broker, as [api].
-display = "UI"
-
-[[api]]
-name = "ui"

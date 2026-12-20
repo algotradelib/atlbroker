@@ -7,7 +7,7 @@ The spec gives paths, fields, codes and tables in the document's own names; what
 This reference is normative, and atlbroker's reader is its implementation.
 The format is in development and may change before the first release.
 
-- [The file](spec-file.md): a spec as a file or as `[api]`, then `name`, `[market]`, `[login]`, `[options]`, `[hosts]`, `[headers]` and `[token]`.
+- [The file](spec-file.md): the file, then `name`, `[market]`, `[login]`, `[options]`, `[hosts]`, `[headers]` and `[token]`.
 - [Calls](calls.md): the operations' sections, what each sends, and templates.
 - [Replies](replies.md): how a reply reads, its words, outcomes and refusals, order references and pages.
 - [Diagnostics](diagnostics.md): every error `atlbroker check` reports.

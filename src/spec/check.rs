@@ -7,7 +7,7 @@ use super::template::{Absent, Name, Template};
 use super::{Op, Spec};
 use crate::diag::{Code, Diag, Span};
 
-pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Diag>) {
+pub(super) fn check(spec: &Spec, anchor: Span, diags: &mut Vec<Diag>) {
     // A case shares its call's keys: what they get wrong is reported once.
     let mut err = |code: Code, message: String, span: Span, label: &str| {
         if !diags
@@ -19,7 +19,7 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
     };
     // The tables used, each with the kinds of words it was checked for.
     let mut seen: Vec<(String, &str)> = vec![];
-    let section = |name: &str| format!("[{prefix}{name}]");
+    let section = |name: &str| format!("[{name}]");
     for h in &spec.headers {
         for case in &h.value.cases {
             placeholders(spec, None, "every call", &case.value, &mut err);
@@ -125,12 +125,7 @@ pub(super) fn check(spec: &Spec, anchor: Span, prefix: &str, diags: &mut Vec<Dia
         if let Some((name, span)) = &call.paging
             && !spec.paging.iter().any(|p| &p.name == name)
         {
-            err(
-                Code::UnknownName,
-                format!("no [{prefix}paging.{name}]"),
-                *span,
-                "no such rule",
-            );
+            err(Code::UnknownName, format!("no [paging.{name}]"), *span, "no such rule");
         }
         for field in call.request.iter().chain(&call.headers) {
             for case in &field.value.cases {
@@ -782,7 +777,7 @@ fn outcomes(spec: &Spec, call: &Call, err: &mut Err) {
 #[cfg(test)]
 mod tests {
     use crate::diag::Code;
-    use crate::spec::tests::{SAMPLE, codes, in_api, read_text, sample_with, without_section};
+    use crate::spec::tests::{SAMPLE, codes, read_text, sample_with, without_section};
 
     #[test]
     fn rows_refusals_and_pages_are_checked() {
@@ -866,11 +861,11 @@ mod tests {
             "account = { type = \"string\", required = true }",
             "account = { type = \"string\", required = true }\nsuffix = { type = \"string\" }",
         );
-        let text = in_api(&text.replace("price = \"{price?}\"", "price = \"{price?}{option.suffix?}\""));
+        let text = text.replace("price = \"{price?}\"", "price = \"{price?}{option.suffix?}\"");
         let d = read_text(&text).unwrap_err();
         assert_eq!(
             d[0].message,
-            "[api.place] sends no `{price}` when `{option.suffix}` has no value: a limit order would not carry its price"
+            "[place] sends no `{price}` when `{option.suffix}` has no value: a limit order would not carry its price"
         );
     }
 

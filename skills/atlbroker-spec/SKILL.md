@@ -1,6 +1,6 @@
 ---
 name: atlbroker-spec
-description: How to write an atlbroker spec, the TOML file from which atlbroker generates a C++ broker header for algotradelib, from a broker's own API document (an OpenAPI or other JSON file, a workbook, web pages); then check it and build it. Use whenever a task asks you to write, fix or extend an atlbroker spec (NAME.toml, or [api] in cmdatl's broker.toml) for a broker.
+description: How to write an atlbroker spec, the TOML file from which atlbroker generates a C++ broker header for algotradelib, from a broker's own API document (an OpenAPI or other JSON file, a workbook, web pages); then check it and build it. Use whenever a task asks you to write, fix or extend an atlbroker spec (NAME.toml) for a broker.
 ---
 
 # Writing an atlbroker spec from a broker's document
@@ -13,7 +13,7 @@ Where they differ on the format, the reference and `atlbroker check` win over th
 - Settle first what the task asks for: the market (country, venue, currency), the environments (`real`, `demo`), and the sections.
   `atlbroker reference calls` lists the operations' sections; the task decides whether the spec has `[buying_power]` and `[calendar]`.
   Use the names the task gives for the spec, its login fields, options and environments, exactly.
-- One spec file: `NAME.toml`, or the `[api]` table of cmdatl's `broker.toml` (`atlbroker reference spec-file`).
+- One spec file: `NAME.toml` (`atlbroker reference spec-file`).
 - Read `atlbroker reference` (the index) first, then the chapter for the part at hand:
   - `atlbroker reference spec-file`: the file, `[market]`, `[login]`, `[options]`, `[hosts]`, `[headers]`, `[token]`, `[signing]`;
   - `atlbroker reference calls`: the operations' sections, templates, cases, `[values]`, `[calendar]`;

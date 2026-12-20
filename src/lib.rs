@@ -11,7 +11,7 @@ pub mod toml;
 /// atlbroker's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Reads and checks a spec: `source` is the whole file, a standalone spec or cmdatl's `broker.toml` with `[api]`.
+/// Reads and checks a spec: `source` is the whole file.
 pub fn check(source: &str) -> Result<spec::Spec, Vec<diag::Diag>> {
     let root = toml::parse(source).map_err(|d| vec![d])?;
     spec::read(&root, source)

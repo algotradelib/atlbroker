@@ -45,7 +45,6 @@ macro_rules! codes {
 codes! {
     // The file.
     TomlSyntax = "toml-syntax",
-    ApiArray = "api-array",
     WrongType = "wrong-type",
     UnknownKey = "unknown-key",
     MissingKey = "missing-key",

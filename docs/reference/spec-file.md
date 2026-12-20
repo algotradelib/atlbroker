@@ -1,8 +1,6 @@
 # The file
 
-A spec is a standalone TOML file, by convention `api.toml`, or the `[api]` table of cmdatl's `broker.toml`.
-Inside `[api]` every section gains `api.` (`[api.market]`, `[api.place]`), and the keys of `broker.toml` outside `[api]` are cmdatl's.
-A file holds one broker: `[[api]]` is refused.
+A spec is a standalone TOML file, named as the user likes; the examples are `NAME.toml`.
 atlbroker reads the file itself, so every error names the user's file, line and column.
 
 Every table refuses a key it does not know, and names the nearest known one.
