@@ -12,6 +12,8 @@ on:
       - 'tests/**'
       - 'docs/reference/**'
       - 'examples/**'
+      - 'skills/**'
+      - '.claude-plugin/**'
       - '.github/workflows/rust-check.yaml'
   pull_request:
     branches: [main, master, develop]
@@ -24,6 +26,8 @@ on:
       - 'tests/**'
       - 'docs/reference/**'
       - 'examples/**'
+      - 'skills/**'
+      - '.claude-plugin/**'
       - '.github/workflows/rust-check.yaml'
 
 name: rust-check

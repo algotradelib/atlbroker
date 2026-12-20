@@ -7,7 +7,7 @@
 #   ghcr.io/algotradelib/atlbroker:main-windows-x64   x86_64-pc-windows-msvc
 #
 # Each holds atlbroker-<platform>.tar.gz, with one top-level atlbroker/ folder (bin/atlbroker, bin/atlbroker.exe on
-# Windows, LICENSE and README.md):
+# Windows, share/atlbroker/skills/, LICENSE and README.md):
 #
 #   oras pull ghcr.io/algotradelib/atlbroker:main-linux-x64
 #   tar -xzf atlbroker-linux-x64.tar.gz
@@ -40,6 +40,7 @@ on:
       - 'runtime/**'
       - 'docs/reference/**'
       - 'examples/**'
+      - 'skills/**'
       - '.github/workflows/package.yaml'
 
 permissions:
@@ -93,6 +94,8 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then exe=atlbroker.exe; fi
           mkdir -p work/atlbroker/bin
           cp "target/$TARGET/release/$exe" work/atlbroker/bin/
+          mkdir -p work/atlbroker/share/atlbroker
+          cp -R skills work/atlbroker/share/atlbroker/
           cp LICENSE work/atlbroker/
           {
             echo "# atlbroker ($PLATFORM)"
@@ -118,6 +121,11 @@ jobs:
           got=$("$atlbroker" --version)
           if [ "$got" != "$expected" ]; then
             echo "::error::atlbroker --version printed '$got', not '$expected'"
+            exit 1
+          fi
+
+          if ! cmp -s check/atlbroker/share/atlbroker/skills/atlbroker-spec/SKILL.md skills/atlbroker-spec/SKILL.md; then
+            echo "::error::the package does not hold the skill"
             exit 1
           fi
 

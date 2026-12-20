@@ -12,6 +12,7 @@ on:
       - 'tests/**'
       # Read by the tests: the reference's list of diagnostics.
       - 'docs/reference/**'
+      - 'skills/**'
       - 'codecov.yml'
       - '.github/workflows/test-coverage.yaml'
   pull_request:
@@ -24,6 +25,7 @@ on:
       - 'tests/**'
       # Read by the tests: the reference's list of diagnostics.
       - 'docs/reference/**'
+      - 'skills/**'
       - 'codecov.yml'
       - '.github/workflows/test-coverage.yaml'
 
