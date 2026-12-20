@@ -36,6 +36,8 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 - The meaning of a field is one of atlbroker's plain words (the tables of `calls` and `replies`); never write a library's enum names, and never add a policy key of your own.
 - Each section's `doc` names the operation as the document names it, and where it is in the document.
 - A code list goes into `[values]` as the document gives it, code by code.
+- A call that returns pages names a `[paging]` rule (`atlbroker reference replies`, "Pages"), which says when it pages: bars page only where the query pages through, unless the rule says `always`.
+  What the closing list says about pages is what the spec states; check one against the other.
 
 ## 4. Refusals
 
