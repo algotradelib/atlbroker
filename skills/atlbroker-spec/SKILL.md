@@ -43,9 +43,12 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 
 ## 4. Refusals
 
-- `[place.refused]` and `[cancel.refused]` list a decline only where the call's own page, or a code list that page names, says the order was not accepted; each with the codes or statuses it states.
+- `[place.refused]` and `[cancel.refused]` cover unsuccessful writes only: a documented acknowledgement is a success.
+- A decline is listed only where the call's own page, or a code list that page names, says the order was not accepted, and only as narrow as that proof: the codes, or the status with the field that proves it, and its acknowledgement fields (`atlbroker reference replies`, "Refusals").
+  A status alone needs the document's word that it declines every reply it matches.
 - A status in a general table only (HTTP 418, 429, 5xx) is not a decline for place or cancel.
-- Any other reply stays an unknown outcome, and the point goes on the closing list: never list a code because it looks like an error, and never take one from another broker.
+- A code the document also gives for a request still in progress stays unknown; where a refusal would match it, list it under `unknown`.
+- Any other unsuccessful reply stays an unknown outcome, and the point goes on the closing list: never list a code because it looks like an error, and never take one from another broker.
 
 ## 5. What the document does not say
 
