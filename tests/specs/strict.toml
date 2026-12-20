@@ -23,6 +23,7 @@ rest = { real = "https://api.forms.test", demo = "https://demo.forms.test", budg
 X-Key = "{login.key}"
 
 [response]
+object = true
 ok = { status = "2xx", rc = ["0", { is = "absent" }] }
 code = ["code", "err"]
 message = "msg"

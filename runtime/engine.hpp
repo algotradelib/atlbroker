@@ -2846,6 +2846,9 @@ private:
     }
     if (unreadable(reply)) {
       error.message_ += order ? ", not a JSON object; the outcome is unknown" : ", not a JSON object";
+      if (order) {
+        error.retry_after_ = hold(call, reply);
+      }
       return error;
     }
     if (order) {
