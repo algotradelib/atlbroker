@@ -54,14 +54,10 @@ Where they differ, the reference and `atlbroker check` win over this guide.
   Never present that draft as usable.
 - Every value carries a short source locator: in its section's `doc`, or on the closing list (a page, a sheet and row, a schema name, an example).
   A value without one is a guess: take it out.
-- A listing is `incomplete = "why"`, alone in its section, only when no call or combination of calls in the document returns every order this client can place, through all its pages: for example, the listing needs a symbol.
-  Its locator goes on the closing list.
+- Check each listing's mapped call against what `atlbroker reference calls` asks of it: every open order of the account, and every order in the asked dates, in each environment.
+  Check the account, the dates and the environment against what the call covers; where it cannot meet that, the listing is `incomplete = "why"`, alone in its section, with its locator on the closing list.
+  A call that needs a symbol, a recent and archive split the format cannot select by date, a cap with no cursor, or order types the call leaves out make it incomplete, unless the operator's task states a narrower scope.
   It is the only way to leave a listing's call out.
-- These do not make a listing incomplete:
-  - order types the client never places;
-  - a window or a cap that `[paging]` walks through;
-  - the same orders split over a recent and an archive call: map the one that covers what the run needs, and note the other on the closing list;
-  - a limit to `demo` or to `real` that a case can state.
 
 ## 6. Credentials
 
