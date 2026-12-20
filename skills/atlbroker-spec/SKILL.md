@@ -38,6 +38,7 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 - A code list goes into `[values]` as the document gives it, code by code.
 - A call that returns pages names a `[paging]` rule (`atlbroker reference replies`, "Pages"), which says when it pages: bars page only where the query pages through, unless the rule says `always`.
   What the closing list says about pages is what the spec states; check one against the other.
+- In the two listings, the reply's time-in-force or session field is read as the session too, where the document gives one.
 
 ## 4. Refusals
 
