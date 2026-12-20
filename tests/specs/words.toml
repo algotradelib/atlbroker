@@ -85,3 +85,12 @@ mkt = { STK = "KOSPI" }
 kind = { EF = "etf" }
 st = { L = "filled" }
 "instrument.st" = { L = "active" }
+
+[calendar]
+method = "GET"
+path = "/v1/market-days"
+request = { date = "{from YYYY-MM-DD}" }
+days = { "data.before" = "open", "data.day" = "read", "data.after" = "open" }
+response = { date = "date YYYY-MM-DD" }
+open = { session = { is = "object" } }
+closed = { session = { is = "null" } }

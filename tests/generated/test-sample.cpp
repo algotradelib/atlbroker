@@ -134,6 +134,10 @@ struct Broker {
     query.to_ = to;
     return session_.order_history(query);
   }
+
+  auto calendar(std::optional<atl::Date> from = std::nullopt, atl::Country country = atl::Country::US) {
+    return session_.calendar(country, from);
+  }
 };
 
 template <class Operations, class Config>
@@ -289,6 +293,15 @@ std::string unpercent(const std::string& text) {
   }
   return out;
 }
+
+// 2026-03-02 and `day` days later, at a UTC hour.
+std::chrono::system_clock::time_point utc(int day, int hour, int minute = 0) {
+  return std::chrono::system_clock::time_point{} + std::chrono::hours(24 * (20514 + day) + hour) +
+    std::chrono::minutes(minute);
+}
+
+template <class Operations>
+using Caps = atl::BrokerCaps<atl::adapter::BasicBroker<Operations>>;
 
 } // namespace
 
@@ -1653,4 +1666,101 @@ TEST_CASE("a listed order reads its session venue fills and times and an average
   CHECK(orders[1].instrument_.country_ == atl::Country::US);
   CHECK(orders[1].currency_ == atl::Currency::usd());
   CHECK(orders[2].session_ == atl::OrderSession::UNKNOWN);
+}
+
+// The calendar: rows, covered days, named days and always open.
+
+static_assert(Caps<sample::Operations>::has_calendar_range && !Caps<sample::Operations>::has_calendar_sessions);
+static_assert(Caps<forms::Operations>::has_calendar_range && Caps<forms::Operations>::has_calendar_sessions);
+static_assert(!Caps<words::Operations>::has_calendar_range && !Caps<words::Operations>::has_calendar_sessions);
+static_assert(Caps<strict::Operations>::has_calendar_range && Caps<strict::Operations>::has_calendar_sessions);
+static_assert(Caps<words::Operations>::has_calendar && !Caps<sideless::Operations>::has_calendar);
+
+TEST_CASE("calendar rows open or close by a field over pages and the last answer serves a day it lists", "[calendar]") {
+  auto script = std::make_shared<Script>();
+  auto client = sample_client(script);
+  const auto row = [](std::string date, std::string open) {
+    return R"({"bas_dt":")" + date + R"(","open_yn":")" + open + R"("})";
+  };
+  script->add(200, R"({"result":"0","data":{"days":[{"bas_dt":"x"},7]}})", {{"tr-cont", "M"}, {"day-key", "K2"}});
+  script->add(
+    200,
+    R"({"result":"0","data":{"days":[)" + row("20260303", "N") + "," + row("20260302", "Y") +
+      R"(,{"bas_dt":"2026-03-04"}]}})"
+  );
+  const auto read = client->calendar();
+  REQUIRE(read);
+  CHECK(script->sent_[0].target_ == "/v1/holidays?base=20260302");
+  CHECK(without_auth(script->sent_[1].headers_) == std::vector<Header>{{"tr-cont", "N"}, {"day-key", "K2"}});
+  const auto& days = read.value().days_;
+  REQUIRE(days.size() == 2);
+  CHECK((days[0].date_ == day && days[0].open_ && !days[0].regular_));
+  CHECK((days[1].date_ == atl::Date{2026, 3, 3} && !days[1].open_));
+  CHECK(read.value().unreadable_days_ == 3);
+  REQUIRE(client->calendar(atl::Date{2026, 3, 3}));
+  CHECK(script->sent_.size() == 2);
+  script->add(200, R"({"result":"0","data":{"days":[)" + row("20260310", "X") + "]}}");
+  CHECK(!client->calendar(atl::Date{2026, 3, 10}));
+  CHECK(client->calendar(day));
+  CHECK(script->sent_.size() == 3);
+}
+
+TEST_CASE("covered dates no row lists are closed unless a row was lost and hours stand only in order", "[calendar]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  script->add(
+    200,
+    R"({"days":[{"date":"2026-03-02","open":"09:30","close":"16:00","early":"04:00","late":"20:00"},)"
+    R"({"date":"2026-03-04","open":"16:00","close":"09:30"},)"
+    R"({"date":"2026-03-05","open":"09:30","close":"13:00","early":"10:00","late":"20:00"}]})"
+  );
+  const auto read = client->calendar(day);
+  REQUIRE(read);
+  CHECK(script->sent_[0].target_ == "/v1/calendar?start=2026-03-02&end=2026-03-06");
+  const auto& days = read.value().days_;
+  REQUIRE(days.size() == 5);
+  CHECK(
+    (days[0].regular_ && days[0].regular_->opens_at_ == utc(0, 14, 30) && days[0].regular_->closes_at_ == utc(0, 21))
+  );
+  CHECK((days[0].extended_ && days[0].extended_->opens_at_ == utc(0, 9) && days[0].extended_->closes_at_ == utc(1, 1)));
+  CHECK((!days[1].open_ && days[2].open_ && !days[2].regular_ && days[3].regular_ && !days[3].extended_));
+  CHECK(!days[4].open_);
+  script->add(200, R"({"days":[{"date":"bad"},{"date":"2026-03-02"}]})");
+  const auto lost = client->calendar();
+  REQUIRE(lost);
+  CHECK(script->sent_[1].target_ == "/v1/calendar?start=2026-03-01&end=2026-03-05");
+  CHECK((lost.value().days_.size() == 1 && lost.value().unreadable_days_ == 1));
+  script->add(200, R"({"days":[{"date":"2026-03-09"}]})");
+  CHECK(!client->calendar(day));
+}
+
+TEST_CASE("named days are open or read by their status and a malformed parent fails", "[calendar]") {
+  auto script = std::make_shared<Script>();
+  auto client = connect<words::Operations>(script, keyed<words::Config>());
+  const atl::Date next{2026, 3, 3};
+  script->add(
+    200,
+    R"({"data":{"before":{"date":"2026-03-02","session":null},"day":{"date":"2026-03-03","session":null},"after":7}})"
+  );
+  const auto read = client->calendar(next, atl::Country::KR);
+  REQUIRE(read);
+  CHECK(script->sent_[0].target_ == "/v1/market-days?date=2026-03-03");
+  const auto& days = read.value().days_;
+  REQUIRE(days.size() == 2);
+  CHECK((days[0].date_ == day && days[0].open_ && days[1].date_ == next && !days[1].open_));
+  script->add(200, R"({"data":{"day":{"date":"2026-03-03"}}})");
+  CHECK(!client->calendar(next, atl::Country::KR));
+  script->add(200, R"({"data":[]})");
+  CHECK(!client->calendar(next, atl::Country::KR));
+}
+
+TEST_CASE("an always open calendar answers its days whole with no request", "[calendar]") {
+  auto script = std::make_shared<Script>();
+  const auto read = strict_client(script)->calendar();
+  REQUIRE(read);
+  const auto& days = read.value().days_;
+  REQUIRE(days.size() == 3);
+  CHECK((days[0].date_ == atl::Date{2026, 3, 1} && days[2].date_ == atl::Date{2026, 3, 3}));
+  CHECK((days[0].regular_->opens_at_ == utc(-1, 5) && days[0].regular_->closes_at_ == utc(0, 5)));
+  CHECK(script->sent_.empty());
 }

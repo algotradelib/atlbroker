@@ -122,3 +122,12 @@ side = { B = "buy", S = "sell" }
 lbl = { contains = { BUY = "buy", SELL = "sell" } }
 ord = { "00" = "limit day", "11" = "limit ioc", "01" = "market day", "02" = "market ioc" }
 tif = { G = ["gtc", "fok"], IOC = "ioc", X = { read = "ioc" }, omit = ["day"] }
+
+[calendar]
+method = "GET"
+path = "/v1/calendar"
+request = { start = "{from YYYY-MM-DD}", end = "{to YYYY-MM-DD}" }
+covers = 5
+earlier = 1
+unlisted = "closed"
+response.days = { date = "date YYYY-MM-DD", open = "opens_at HH:mm", close = "closes_at HH:mm", early = "extended_opens_at HH:mm", late = "extended_closes_at HH:mm" }

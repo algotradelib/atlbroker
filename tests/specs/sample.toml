@@ -144,3 +144,23 @@ tif = { DAY = "day", IOC = "ioc" }
 state = { OPEN = "open", PART = "partially filled", DONE = "filled", CXL = "canceled", REJ = "rejected" }
 unit = { "1" = "1m", D = "1d" }
 adj = { Y = "adjusted", N = "unadjusted" }
+
+# Days by page, with no row ending the walk.
+[paging.days]
+request = { "headers.tr-cont" = { next = "N" } }
+more = { "headers.tr-cont" = ["M"] }
+last = "other"
+absent = "last"
+carry = { "headers.day-key" = "headers.day-key" }
+max_pages = 5
+ends = "partial"
+
+[calendar]
+method = "GET"
+path = "/v1/holidays"
+paging = "days"
+request = { base = "{from YYYYMMDD}" }
+response.data.days = { bas_dt = "date YYYYMMDD" }
+open = { open_yn = "Y" }
+closed = { open_yn = "N" }
+reuse = true

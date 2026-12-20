@@ -133,3 +133,8 @@ side = { B = "buy", S = "sell" }
 lbl = { contains = { BUY = "buy", SELL = "sell" } }
 ord = { "00" = "limit day", "11" = "limit ioc", "01" = "market day", "02" = "market ioc" }
 tif = { G = ["gtc", "fok"], IOC = "ioc", X = { read = "ioc" }, omit = ["day"] }
+
+[calendar]
+open = "always"
+covers = 3
+earlier = 1

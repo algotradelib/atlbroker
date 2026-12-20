@@ -185,7 +185,7 @@ fn generated_headers() {
         "[order_history]\nincomplete = \"the variant cannot list its history\"\n\n",
     );
     generate(&out, "variant", &variant, &[]);
-    // A side stated only by a header the request leaves out, and no buying power.
+    // A side stated only by a header the request leaves out, and no buying power or calendar.
     let mut sideless = edit(&sample, "name = \"sample\"", "name = \"sideless\"");
     sideless = edit(&sideless, "side = \"{side}\", ", "");
     sideless = edit(&sideless, "side = { BUY = \"buy\", SELL = \"sell\" }\n", "");
@@ -195,6 +195,7 @@ fn generated_headers() {
         "buy = \"TB01{option.memo?}\", sell = \"TS01{option.memo?}\"",
     );
     sideless = section(&sideless, "buying_power", "");
+    sideless = section(&sideless, "calendar", "");
     generate(&out, "sideless", &sideless, &[]);
     let forms = read("forms");
     let keyed = edit(
