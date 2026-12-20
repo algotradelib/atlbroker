@@ -163,21 +163,23 @@ impl Spec {
 
     /// Whether the demo login can read a backtest's bars: every bars call goes to one URL in both environments.
     pub fn demo_bars(&self) -> bool {
-        let url = |c: &Call, env: &str| {
+        let shared = |c: &Call| {
             let name = c.host.as_ref().map_or("rest", |(h, _)| h.as_str());
-            let host = self.hosts.iter().find(|h| h.name == name)?;
-            let at = |want: Option<&str>| host.urls.iter().find(|(e, _)| *e == want);
-            at(Some(env)).or_else(|| at(None)).map(|(_, u)| u)
+            self.hosts.iter().find(|h| h.name == name).is_some_and(|host| {
+                let at = |env: &str| {
+                    host.urls
+                        .iter()
+                        .find(|(e, _)| *e == Some(env))
+                        .or_else(|| host.urls.iter().find(|(e, _)| e.is_none()))
+                        .map(|(_, u)| u)
+                };
+                at("real").is_some() && at("real") == at("demo")
+            })
         };
         ["real", "demo"].iter().all(|e| self.environments.contains(e))
-            && self.call(Op::Bars).is_some()
-            && self.market.intervals.iter().all(|i| {
-                [false, true].into_iter().all(|today| {
-                    let real = self.bars_for(i, "real", today).and_then(|c| url(c, "real"));
-                    let demo = self.bars_for(i, "demo", today).and_then(|c| url(c, "demo"));
-                    real.is_some() && real == demo
-                })
-            })
+            && self
+                .call(Op::Bars)
+                .is_some_and(|bars| shared(bars) && bars.cases.iter().all(shared))
     }
 
     /// The table a reply field reads through: `CALL.FIELD` where the spec has one, else the field's.

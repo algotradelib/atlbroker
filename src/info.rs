@@ -91,5 +91,11 @@ mod tests {
         let spec = read_text(&text).unwrap();
         assert_eq!(spec.count_intervals(), ["1d"]);
         assert!(!spec.demo_bars());
+        // Each environment lands on the same URL, through hosts whose own URLs differ.
+        let swapped = sample_with(
+            "data = \"https://data.sample.test\"\n",
+            "data = { real = \"https://data.sample.test\", demo = \"https://other.sample.test\" }\npaperdata = { real = \"https://other.sample.test\", demo = \"https://data.sample.test\" }\n",
+        ) + "\n[bars.demo]\nhost = \"paperdata\"\n";
+        assert!(!read_text(&swapped).unwrap().demo_bars());
     }
 }
