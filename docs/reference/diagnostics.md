@@ -21,11 +21,11 @@ A value of the wrong TOML type, such as a number where a string goes.
 ### `unknown-key`
 
 A key the table does not have; the nearest known key is named.
-Also a key beside `incomplete`, and in `[calendar]` a key beside `open = "always"`, `paging` beside `unlisted` or `days`, and `open` or `closed` beside `unlisted`.
+Also a key beside `incomplete`, and in `[calendar]` a key beside `open = "always"`, `paging` beside `unlisted` or `days`, `open` or `closed` beside `unlisted`, and a case such as `[calendar.demo]`.
 
 ### `missing-key`
 
-A required key or section is missing; in `[calendar]`, `covers` with `unlisted` or `open = "always"`, and `open` and `closed` without `unlisted`.
+A required key or section is missing; in `[calendar]`, `covers` with `unlisted` or `open = "always"`, `open` and `closed` without `unlisted`, and `ends = "partial"` on its pager.
 
 ### `unknown-value`
 

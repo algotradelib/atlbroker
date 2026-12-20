@@ -215,7 +215,7 @@ pub struct When {
 
 impl When {
     /// The case a key names, such as `"1m"`, `demo` or `"1m today"`.
-    fn of(key: &str, op: Option<Op>) -> Option<When> {
+    pub(super) fn of(key: &str, op: Option<Op>) -> Option<When> {
         let bars = op == Some(Op::Bars);
         let mut when = When::default();
         for word in key.split(' ') {

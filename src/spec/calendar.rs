@@ -1,6 +1,6 @@
 //! `[calendar]`: a read call for the market's trading days, or `open = "always"` with none.
 
-use super::calls::Call;
+use super::calls::{Call, When};
 use super::outcomes::{Lit, Pred};
 use super::{Op, Reader};
 use crate::diag::{Code, Span};
@@ -44,10 +44,22 @@ const OWN: &[&str] = &[
 impl Reader<'_> {
     pub(super) fn calendar(&mut self, entry: &Entry) -> Option<Calendar> {
         let entries = self.any_table(&entry.value, "calendar")?;
-        // A `demo` table is the call's case for that environment.
-        let (own, rest): (Vec<&Entry>, Vec<&Entry>) = entries.iter().partition(|e| {
-            OWN.contains(&e.key.as_str()) && !(e.key == "demo" && matches!(e.value.kind, Kind::Table(_)))
-        });
+        let section = self.section("calendar");
+        let (cases, entries): (Vec<&Entry>, Vec<&Entry>) = entries
+            .iter()
+            .partition(|e| matches!(e.value.kind, Kind::Table(_)) && When::of(&e.key, Some(Op::Calendar)).is_some());
+        for e in cases {
+            self.error(
+                Code::UnknownKey,
+                format!(
+                    "{section} has no case `{}`: a demo server that does not serve it is `demo = \"unsupported\"`",
+                    e.key
+                ),
+                e.key_span,
+                "a case",
+            );
+        }
+        let (own, rest): (Vec<&Entry>, Vec<&Entry>) = entries.into_iter().partition(|e| OWN.contains(&e.key.as_str()));
         let always = own
             .iter()
             .any(|e| e.key == "open" && matches!(&e.value.kind, Kind::Str(s) if s == "always"));
@@ -63,7 +75,6 @@ impl Reader<'_> {
             reuse: false,
             demo: None,
         };
-        let section = self.section("calendar");
         if always {
             for e in own
                 .iter()

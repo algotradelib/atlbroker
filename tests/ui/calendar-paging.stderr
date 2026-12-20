@@ -1,6 +1,12 @@
-error[unknown-key]: [calendar] reads one reply with `unlisted` or `days`, so it has no `paging`
-  --> tests/ui/calendar-paging.toml:68:1
+error[unknown-key]: [calendar] has no case `demo`: a demo server that does not serve it is `demo = "unsupported"`
+  --> tests/ui/calendar-paging.toml:75:11
    |
-68 | paging = "pages"
+75 | [calendar.demo]
+   |           ^^^^ a case
+
+error[unknown-key]: [calendar] reads one reply with `unlisted` or `days`, so it has no `paging`
+  --> tests/ui/calendar-paging.toml:69:1
+   |
+69 | paging = "pages"
    | ^^^^^^ here
 

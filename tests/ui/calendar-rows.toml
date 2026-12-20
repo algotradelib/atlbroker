@@ -1,4 +1,4 @@
-# A calendar row that both open and closed hold.
+# A calendar row that both open and closed hold, over pages that fail where they stop.
 name = "ui"
 
 [market]
@@ -58,9 +58,14 @@ path = "/orders/history"
 request = { from = "{from YYYYMMDD}", to = "{to YYYYMMDD}" }
 response.rows = { id = "order_id", symbol = "symbol", side = "side", quantity = "quantity" }
 
+[paging.pages]
+request = { page = { first = "1", next = "+1" } }
+page_size = 2
+
 [calendar]
 method = "GET"
 path = "/holidays"
+paging = "pages"
 request = { date = "{from YYYYMMDD}" }
 response.rows = { day = "date YYYYMMDD" }
 open = { open_yn = ["Y", "y"] }

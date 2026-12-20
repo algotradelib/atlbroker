@@ -1,4 +1,4 @@
-# A calendar that closes unlisted dates, over pages.
+# A calendar that closes unlisted dates over pages, with a demo case.
 name = "ui"
 
 [market]
@@ -61,6 +61,7 @@ response.rows = { id = "order_id", symbol = "symbol", side = "side", quantity = 
 [paging.pages]
 request = { page = { first = "1", next = "+1" } }
 page_size = 2
+ends = "partial"
 
 [calendar]
 method = "GET"
@@ -70,3 +71,6 @@ request = { start = "{from YYYYMMDD}", end = "{to YYYYMMDD}" }
 covers = 30
 unlisted = "closed"
 response.rows = { day = "date YYYYMMDD" }
+
+[calendar.demo]
+path = "/demo-calendar"

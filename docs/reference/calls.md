@@ -157,9 +157,10 @@ A named day that is absent or not an object is skipped.
 A row that is not an object, or whose `date` does not read, is counted as unreadable; with one counted, the dates `unlisted` would close stay uncovered.
 A row whose date reads but which holds neither `open` nor `closed` fails the read, and so does a date outside `covers` or one listed twice.
 A regular session stands where both its times read and it opens before it closes, and an extended one only where it holds the regular one; otherwise the day is open without them.
-Pages stop as a listing's do, and at a page with no row; a failed page fails the read.
+Its pager has `ends = "partial"`: pages stop as a listing's do, and at a page with no row, keeping the days read; a failed page fails the read.
 With `reuse`, a failed read keeps the last calendar.
 `paging` is refused beside `unlisted` or `days`, and `open` and `closed` beside `unlisted`; without `unlisted`, both are needed, and no row may hold both.
+It has no cases: a demo server that does not serve it is `demo = "unsupported"`.
 
 ## Environments and sides
 

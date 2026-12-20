@@ -433,6 +433,18 @@ impl Reader<'_> {
             }
         }
         let calendar = block.get("calendar").and_then(|e| self.calendar(e));
+        let pager = calendar.iter().flat_map(|c| &c.call).filter_map(|c| c.paging.as_ref());
+        for (name, span) in pager {
+            if paging.iter().any(|p| &p.name == name && !p.partial) {
+                let rule = self.section(&format!("paging.{name}"));
+                self.error(
+                    Code::MissingKey,
+                    format!("{rule} pages a calendar, so it needs `ends = \"partial\"`: a page that stops it keeps the days read"),
+                    *span,
+                    "this rule",
+                );
+            }
+        }
         Spec {
             name,
             market,
