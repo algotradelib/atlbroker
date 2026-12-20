@@ -6,7 +6,7 @@ description: How to write an atlbroker spec, the TOML file from which atlbroker 
 # Writing an atlbroker spec from a broker's document
 
 This guide is the procedure; the format is `atlbroker reference`, and it is not repeated here.
-Where they differ, the reference and `atlbroker check` win over this guide.
+Where they differ on the format, the reference and `atlbroker check` win over this guide; a listing's scope is step 5's.
 
 ## 1. The target
 
@@ -61,11 +61,12 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 - A step the document requires before a call, which the format cannot perform (a read before a cancel), leaves the call mapped: the closing list names the step and says the operation is unverified for unattended use while the step is unmet.
 - Every value carries a short source locator: in its section's `doc`, or on the closing list (a page, a sheet and row, a schema name, an example).
   A value without one is a guess: take it out.
-- Map each listing to the document's call for the orders the generated client places, and check what it covers against what `atlbroker reference calls` asks: every open order of the account, and every order in the asked dates, in each environment.
-  What it leaves out goes on the closing list, never claimed as covered: the order types it excludes, a history of ended or recent orders only, an archive under another call.
-  A cap with no cursor stays mapped, bounded and flagged: `max_days` and a `[paging]` rule's `full_page` (`atlbroker reference replies`, "Pages").
-  A listing is `incomplete = "why"`, alone in its section, with its locator on the closing list, only where no call answers the request (one that needs a symbol); it is the only way to leave a listing's call out.
-  A task that asks for orders placed through other channels checks the excluded types against that, and a call that misses them is `incomplete`.
+- A listing's scope is the profile a built-in broker serves (`adapter::BasicBroker`'s, `atlbroker reference calls`): map the document's call for the orders the generated client places, in each environment, as a built-in for that profile would.
+  What it leaves out goes on the closing list, never claimed as covered: the order types it excludes, a history of ended or recent orders only, an archive under another call; the reference's `incomplete` is not applied to it.
+  A cap that can cut a listing, with no cursor or page parameter to fetch the next page, stays mapped and flagged by a `[paging]` rule's `full_page` (`atlbroker reference replies`, "Pages"); a page parameter is paged.
+  `max_days` is only for a history's documented date window.
+  Coverage the task asks for beyond the profile (orders placed through other channels, archive dates) is judged against what the format can return, and is `incomplete = "why"` where it cannot.
+  A listing is `incomplete` too where no call answers the request (one that needs a symbol): alone in its section, with its locator on the closing list; it is the only way to leave a listing's call out.
 
 ## 6. Credentials
 
