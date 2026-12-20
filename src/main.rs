@@ -9,7 +9,7 @@ const USAGE: &str = "usage: atlbroker <command> [arguments]
 commands:
   check SPEC [--json]   read and check a spec; --json prints each diagnostic as one JSON object
   build SPEC [-o OUT]   write the spec's C++ header, by default NAME.hpp beside the spec
-  info SPEC             print the spec's environments, demo market login, count intervals, demo bars, login fields,
+  info SPEC             print the spec's environments, demo_needs_real_market_data, count_intervals, demo_bars, login fields,
                         options, market and intervals as one JSON object
   reference [CHAPTER]   print the format reference's index, or one chapter
   guide                 print the agent skill for writing a spec from a broker's document
