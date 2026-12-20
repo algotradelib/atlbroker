@@ -11,6 +11,7 @@ commands:
   build SPEC [-o OUT]   write the spec's C++ header, by default NAME.hpp beside the spec
   info SPEC             print the spec's login fields, options, market and intervals as one JSON object
   reference [CHAPTER]   print the format reference's index, or one chapter
+  guide                 print the agent skill for writing a spec from a broker's document
   --version             print atlbroker's version
 
 SPEC is a standalone api.toml, or cmdatl's broker.toml with an [api] table.
@@ -31,6 +32,10 @@ fn main() -> ExitCode {
         Some(command @ ("check" | "info")) => check(command, &args[1..]),
         Some("build") => build(&args[1..]),
         Some("reference") => reference(&args[1..]),
+        Some("guide") if args.len() == 1 => {
+            print!("{}", atlbroker::guide::body());
+            ExitCode::SUCCESS
+        }
         _ => usage(),
     }
 }

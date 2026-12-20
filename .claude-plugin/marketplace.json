@@ -1,0 +1,15 @@
+{
+  "name": "atlbroker",
+  "description": "atlbroker's skill for Claude Code: writing a broker spec from the broker's API document.",
+  "owner": {
+    "name": "algotradelib",
+    "url": "https://github.com/algotradelib"
+  },
+  "plugins": [
+    {
+      "name": "atlbroker",
+      "source": "./",
+      "description": "A skill for writing an atlbroker spec from a broker's API document, then checking and building it."
+    }
+  ]
+}

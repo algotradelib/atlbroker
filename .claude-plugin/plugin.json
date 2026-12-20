@@ -1,0 +1,10 @@
+{
+  "name": "atlbroker",
+  "description": "A skill for writing an atlbroker spec from a broker's API document, then checking and building it.",
+  "author": {
+    "name": "algotradelib",
+    "url": "https://github.com/algotradelib"
+  },
+  "repository": "https://github.com/algotradelib/atlbroker",
+  "license": "MIT"
+}

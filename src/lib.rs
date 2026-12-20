@@ -2,6 +2,7 @@
 
 pub mod diag;
 pub mod emit;
+pub mod guide;
 pub mod info;
 pub mod reference;
 pub mod spec;
