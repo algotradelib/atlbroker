@@ -15,7 +15,10 @@ atlbroker check api.toml # read and check a spec
 atlbroker build api.toml # write its C++ header
 atlbroker info api.toml # its login fields, options, market and intervals, as JSON
 atlbroker reference # the format reference
+atlbroker guide # the agent skill, for writing a spec
 ```
+
+A clone is also a Claude Code plugin with that skill: `claude --plugin-dir atlbroker`.
 
 ## Install
 
