@@ -59,10 +59,11 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 - A step the document requires before a call, which the format cannot perform (a read before a cancel), stops that operation the same way: the draft says it is blocked, on the closing list.
 - Every value carries a short source locator: in its section's `doc`, or on the closing list (a page, a sheet and row, a schema name, an example).
   A value without one is a guess: take it out.
-- Check each listing's mapped call against what `atlbroker reference calls` asks of it: every open order of the account, and every order in the asked dates, in each environment.
-  Check the account, the dates and the environment against what the call covers; where it cannot meet that, the listing is `incomplete = "why"`, alone in its section, with its locator on the closing list.
-  A call that needs a symbol, a recent and archive split the format cannot select by date, a cap with no cursor, or order types the call leaves out make it incomplete, unless the operator's task states a narrower scope.
-  It is the only way to leave a listing's call out.
+- Map each listing to the document's call for the orders the generated client places, and check what it covers against what `atlbroker reference calls` asks: every open order of the account, and every order in the asked dates, in each environment.
+  What it leaves out goes on the closing list, never claimed as covered: the order types it excludes, a history of ended or recent orders only, an archive under another call.
+  A cap with no cursor stays mapped, bounded and flagged: `max_days` and a `[paging]` rule's `full_page` (`atlbroker reference replies`, "Pages").
+  A listing is `incomplete = "why"`, alone in its section, with its locator on the closing list, only where no call answers the request (one that needs a symbol); it is the only way to leave a listing's call out.
+  A task that asks for orders placed through other channels checks the excluded types against that, and a call that misses them is `incomplete`.
 
 ## 6. Credentials
 
