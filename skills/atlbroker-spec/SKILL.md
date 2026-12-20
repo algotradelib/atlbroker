@@ -31,15 +31,15 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 ## 3. Map each operation to one call
 
 - One documented call per operation, written in the document's own names: its method and path, its fields and headers, its code lists.
-- A request sends the headers the document's own examples send for that call.
+- A request sends the headers the operation or a shared schema requires, and those its own examples send (`atlbroker reference spec-file`, `[headers]`).
   Its fields come from the document's parameter list for the operation, the optional ones included where they decide what the reply holds.
 - The meaning of a field is one of atlbroker's plain words (the tables of `calls` and `replies`); never write a library's enum names, and never add a policy key of your own.
 - Each section's `doc` names the operation as the document names it, and where it is in the document.
 - A code list goes into `[values]` as the document gives it, code by code.
 - A call that returns pages names a `[paging]` rule (`atlbroker reference replies`, "Pages"), which says when it pages: bars page only where the query pages through, unless the rule says `always`.
   What the closing list says about pages is what the spec states; check one against the other.
-- In the two listings, the reply's time-in-force or session field is read as the session too, where the document gives one.
-- A reply that is empty but well-formed for that call (an empty list, no row for the symbol) reads as the document defines it, never as unreadable.
+- In the two listings, a time-in-force or session field is read as the session only where its code carries that meaning for the listed order (`atlbroker reference calls`, "Value tables").
+- A reply that is empty but well-formed for that call (an empty list, no row for the symbol) reads as the document defines it, never as unreadable: `no_match` in `atlbroker reference calls`, which may be a failed read.
 
 ## 4. Refusals
 
@@ -66,7 +66,7 @@ Where they differ, the reference and `atlbroker check` win over this guide.
 
 ## 6. Credentials
 
-- `[login]` names the fields a user gives; it never holds a value.
+- `[login]` names the fields a user gives; it never holds a secret, and a non-secret field takes the document's default where it gives one (`atlbroker reference spec-file`, `[login]`).
 - Never write a key or a secret anywhere, never read a key file or an environment variable, never call the broker, and never place an order.
 
 ## 7. Check
