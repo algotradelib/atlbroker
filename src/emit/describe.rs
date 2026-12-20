@@ -2,8 +2,8 @@
 
 use super::{Out, lit};
 use crate::spec::{
-    Absent, Body, Call, Cond, Edge, Field, Form, Format, Lit, Method, Name, Op, PathPiece, Piece, Pred, PriceRule,
-    Spec, Template, Varied,
+    Absent, Body, Calendar, Call, Cond, Edge, Field, Form, Format, Lit, Method, Name, Op, PathPiece, Piece, Pred,
+    PriceRule, Spec, Template, Varied,
 };
 
 pub(super) fn spec(o: &mut Out, spec: &Spec) {
@@ -166,6 +166,9 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
             befores(o, spec, c);
         }
     }
+    if let Some(k) = &spec.calendar {
+        calendar(o, spec, k);
+    }
     o.line("return s;");
     o.close("}();");
     o.line("return spec;");
@@ -227,7 +230,12 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
         Body::Form => "FORM",
     };
     o.line(&format!("{at}.body_ = engine::Body::{body};"));
-    let rows = if c.op.is_some_and(Op::pages) { rows(c) } else { vec![] };
+    let listed = c.op == Some(Op::Calendar) && spec.calendar.as_ref().is_some_and(|k| k.days.is_empty());
+    let rows = if c.op.is_some_and(Op::pages) || listed {
+        rows(c)
+    } else {
+        vec![]
+    };
     if !rows.is_empty() {
         o.line(&format!("{at}.rows_ = {};", lit(&rows.join("."))));
     }
@@ -473,6 +481,50 @@ fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {
             lit(env.unwrap_or("")),
             words.join(", ")
         ));
+    }
+}
+
+fn calendar(o: &mut Out, spec: &Spec, k: &Calendar) {
+    o.line("s.calendar_.emplace();");
+    let at = "s.calendar_->";
+    if let Some(n) = k.covers {
+        o.line(&format!("{at}covers_ = {n};"));
+    }
+    if k.earlier > 0 {
+        o.line(&format!("{at}earlier_ = {};", k.earlier));
+    }
+    for (flag, key) in [(k.unlisted, "unlisted_"), (k.always(), "always_"), (k.reuse, "reuse_")] {
+        if flag {
+            o.line(&format!("{at}{key} = true;"));
+        }
+    }
+    for (key, rule) in [("open_", &k.open), ("closed_", &k.closed)] {
+        if let Some(rule) = rule {
+            o.line(&format!("{at}{key} = {};", pred_row(spec, rule)));
+        }
+    }
+    for (path, read) in &k.days {
+        o.line(&format!("{at}days_.push_back({{{}, {read}}});", lit(path)));
+    }
+    let mut parent: Option<Vec<&str>> = None;
+    for (path, _) in &k.days {
+        let mut parts: Vec<&str> = path.split('.').collect();
+        parts.pop();
+        parent = Some(match parent {
+            None => parts,
+            Some(prefix) => prefix
+                .into_iter()
+                .zip(parts)
+                .take_while(|(a, b)| a == b)
+                .map(|(a, _)| a)
+                .collect(),
+        });
+    }
+    if let Some(parent) = parent.filter(|p| !p.is_empty()) {
+        o.line(&format!("{at}parent_ = {};", lit(&parent.join("."))));
+    }
+    if let Some(c) = &k.call {
+        call(o, spec, c, "s.calendar_->call_");
     }
 }
 

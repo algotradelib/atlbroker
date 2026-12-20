@@ -17,7 +17,7 @@ auto client = std::make_shared<sample::Client>(sample::Operations(config));
 | Name | What |
 | --- | --- |
 | `NAME::Config` | `env_`, the environment (`demo` where the spec has one); `login_` and `options_`, a member for each key, named with a trailing `_` |
-| `NAME::Operations` | the calls, with `name`, `has_buying_power` and `unique_order_references` |
+| `NAME::Operations` | the calls, with `name`, `has_buying_power` and `unique_order_references`; with `[calendar]`, `calendar`, `has_calendar_range` (false with `days`) and `has_calendar_sessions` (with the regular session's words, or `open = "always"`), and with its `demo`, `demo_needs_real_market_data` and `is_demo()` |
 | `NAME::Client` | `algotradelib::adapter::BasicBroker<Operations>`, which adds the profile's traits and rules |
 
 The rest of the namespace is atlbroker's and may change.

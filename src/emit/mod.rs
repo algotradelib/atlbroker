@@ -262,10 +262,30 @@ fn operations(o: &mut Out, spec: &Spec) {
         "static constexpr bool unique_order_references = {};",
         spec.reference.unique
     ));
+    let calendar = spec.calendar.as_ref();
+    if let Some(k) = calendar {
+        o.line(&format!(
+            "static constexpr bool has_calendar_range = {};",
+            k.days.is_empty()
+        ));
+        o.line(&format!(
+            "static constexpr bool has_calendar_sessions = {};",
+            k.sessions()
+        ));
+    }
+    let demo = calendar.is_some_and(|k| k.demo.is_some());
+    if demo {
+        o.line("static constexpr bool demo_needs_real_market_data = true;");
+    }
     o.line("");
     o.line("/** @brief A client for `config`; `transport` replaces HTTPS (tests), `now` the clock. */");
     o.open("explicit Operations(Config config, engine::Transport transport = {}, engine::Clock now = {})");
-    o.line(": engine_(described(), settings_of(config), config.env_, std::move(transport), std::move(now)) {}");
+    if demo {
+        o.line(": demo_(config.env_ == \"demo\"),");
+        o.line("  engine_(described(), settings_of(config), config.env_, std::move(transport), std::move(now)) {}");
+    } else {
+        o.line(": engine_(described(), settings_of(config), config.env_, std::move(transport), std::move(now)) {}");
+    }
     o.depth -= 1;
     o.line("");
     let forwards = [
@@ -303,9 +323,20 @@ fn operations(o: &mut Out, spec: &Spec) {
             "order_history(start, end)",
         ),
     ];
-    for (signature, call) in forwards {
+    let calendar_call = (
+        "atl::Result<atl::TradingCalendar> calendar(atl::Country country, const std::optional<atl::Date>& from, const atl::adapter::HoldCheck& hold)",
+        "calendar(country, from, hold)",
+    );
+    for (signature, call) in forwards.into_iter().chain(calendar.map(|_| calendar_call)) {
         o.open(&format!("{signature} {{"));
         o.line(&format!("return engine_.{call};"));
+        o.close("}");
+        o.line("");
+    }
+    if demo {
+        o.line("/** @brief Whether the login is a demo's. */");
+        o.open("bool is_demo() const {");
+        o.line("return demo_;");
         o.close("}");
         o.line("");
     }
@@ -325,6 +356,9 @@ fn operations(o: &mut Out, spec: &Spec) {
     o.line("return out;");
     o.close("}");
     o.line("");
+    if demo {
+        o.line("bool demo_;");
+    }
     o.line("engine::Engine engine_;");
     o.close("};");
     o.line("");

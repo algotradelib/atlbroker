@@ -436,6 +436,25 @@ struct Before {
   bool cancelled_{false};
 };
 
+/** @brief The trading days a call returns, or with `always_` every day open all day, with no call. */
+struct Calendar {
+  Call call_;
+  /** @brief The days asked from the first; 0 for no bound. */
+  int covers_{0};
+  /** @brief With no date asked, the first is today less this many days. */
+  int earlier_{0};
+  /** @brief A covered date no row lists is closed, and every listed row open. */
+  bool unlisted_{false};
+  bool always_{false};
+  /** @brief The last answer serves while it has a row for the first day asked. */
+  bool reuse_{false};
+  Pred open_;
+  Pred closed_;
+  /** @brief Named days by path, `true` where `open_` and `closed_` read it, under the object at `parent_`. */
+  std::vector<std::pair<std::string, bool>> days_;
+  std::string parent_;
+};
+
 /** @brief How calls are signed: Ed25519 over the query, or a JWT (HS512) with a hash of the fields. */
 struct Signing {
   bool jwt_{false};
@@ -531,6 +550,7 @@ struct Spec {
   Call working_orders_;
   Call order_history_;
   std::vector<Before> before_;
+  std::optional<Calendar> calendar_;
 };
 
 /** @brief The login's values and the options', each as text; none when not given. */
@@ -1970,6 +1990,124 @@ public:
     return orders(spec_->order_history_, values);
   }
 
+  atl::Result<atl::TradingCalendar> calendar(
+    atl::Country country, const std::optional<atl::Date>& from, const atl::adapter::HoldCheck& check
+  ) {
+    return attempt<atl::TradingCalendar>([&] {
+      const auto& asked = *spec_->calendar_;
+      if (country != spec_->country_) {
+        refuse("market_unsupported", spec_->name_ + "'s calendar is its own market's");
+      }
+      if (from && !atl::is_valid_date(*from)) {
+        refuse("invalid_date", spec_->name_ + "'s calendar takes a valid date");
+      }
+      const auto today = local_date(now_(), offset(now_()));
+      const auto& day_of = from ? *from : today;
+      const auto first = days_from_civil(day_of.year_, day_of.month_, day_of.day_) - (from ? 0 : asked.earlier_);
+      const auto last = first + asked.covers_ - 1;
+      atl::TradingCalendar out;
+      out.country_ = country;
+      out.received_at_ = now_();
+      if (asked.always_) {
+        for (auto day = first; day <= last; ++day) {
+          atl::TradingDay open{atl::date_from_epoch_days(day), true};
+          open.regular_ = atl::SessionHours{midnight(open.date_), midnight(atl::date_from_epoch_days(day + 1))};
+          out.days_.push_back(open);
+        }
+        return out;
+      }
+      Values values;
+      values.from_ = atl::date_from_epoch_days(first);
+      if (asked.covers_ > 0) {
+        values.to_ = atl::date_from_epoch_days(last);
+      }
+      if (asked.reuse_ && kept_ && kept_->is_trading_day(*values.from_).has_value()) {
+        return *kept_;
+      }
+      if (auto held = check()) {
+        throw Failure{std::move(*held)};
+      }
+      const auto& call = chosen(asked.call_, values);
+      const auto take = [&](const json::value& row, bool read) {
+        const auto* word = find_word(call, "date");
+        const json::value* value = nullptr;
+        std::optional<atl::Date> date;
+        if (row.is_object() && find(&row, word->path_, value) == Found::VALUE) {
+          try {
+            date = parse_time(text_of(*value).value_or(""), word->format_, word->pattern_).date_;
+          } catch (const std::exception&) {
+          }
+        }
+        if (!date || !atl::is_valid_date(*date)) {
+          ++out.unreadable_days_;
+          return;
+        }
+        const auto day = days_from_civil(date->year_, date->month_, date->day_);
+        if (asked.covers_ > 0 && (day < first || day > last)) {
+          throw std::runtime_error("the calendar lists a date outside the days asked");
+        }
+        atl::TradingDay entry{*date, true};
+        if (read && !row_holds(call, asked.open_, row)) {
+          if (!row_holds(call, asked.closed_, row)) {
+            throw std::runtime_error("a calendar row is neither open nor closed");
+          }
+          entry.open_ = false;
+        }
+        if (entry.open_) {
+          entry.regular_ = hours(call, row, *date, "opens_at", "closes_at");
+          const auto span =
+            entry.regular_ ? hours(call, row, *date, "extended_opens_at", "extended_closes_at") : std::nullopt;
+          if (span && span->opens_at_ <= entry.regular_->opens_at_ && entry.regular_->closes_at_ <= span->closes_at_) {
+            entry.extended_ = span;
+          }
+        }
+        out.days_.push_back(entry);
+      };
+      if (asked.days_.empty()) {
+        listing(call, values, [&](const json::value& row) {
+          take(row, !asked.unlisted_);
+          return std::optional<bool>(false);
+        });
+      } else {
+        const auto http = read(call, values, {});
+        const Reply reply(http);
+        const json::value* parent = nullptr;
+        if (find(reply.root(), asked.parent_, parent) != Found::VALUE || !parent->is_object()) {
+          throw std::runtime_error("the calendar's days are not in an object");
+        }
+        for (const auto& [path, read_status] : asked.days_) {
+          const json::value* day = nullptr;
+          if (find(reply.root(), path, day) == Found::VALUE && day->is_object()) {
+            take(*day, read_status);
+          }
+        }
+      }
+      const auto earlier = [](const atl::TradingDay& a, const atl::TradingDay& b) {
+        return a.date_ < b.date_;
+      };
+      std::sort(out.days_.begin(), out.days_.end(), earlier);
+      for (std::size_t index = 1; index < out.days_.size(); ++index) {
+        if (out.days_[index].date_ == out.days_[index - 1].date_) {
+          throw std::runtime_error("the calendar lists a date twice");
+        }
+      }
+      // With a row lost, an unlisted date may be open: it stays uncovered.
+      if (asked.unlisted_ && out.unreadable_days_ == 0) {
+        for (auto day = first; day <= last; ++day) {
+          const auto date = atl::date_from_epoch_days(day);
+          if (!out.is_trading_day(date)) {
+            out.days_.push_back(atl::TradingDay{date, false});
+          }
+        }
+        std::sort(out.days_.begin(), out.days_.end(), earlier);
+      }
+      if (asked.reuse_) {
+        kept_ = out;
+      }
+      return out;
+    });
+  }
+
 private:
   template <class T, class Make>
   atl::Result<T> attempt(Make make) {
@@ -2616,7 +2754,7 @@ private:
     return true;
   }
 
-  /** Whether a field is of a kind: `text` (a non-empty JSON string), `absent`, `object`, `natural` or `uuid`. */
+  /** Whether a field is of a kind: `text` (a non-empty JSON string), `absent`, `object`, `natural`, `uuid` or `null`. */
   static bool kind_holds(const std::string& kind, const json::value* root, const std::string& path) {
     const json::value* value = nullptr;
     const auto found = find(root, path, value);
@@ -2625,7 +2763,7 @@ private:
       (found == Found::VALUE &&
         ((kind == "object" && value->is_object()) || (kind == "text" && string && !value->as_string().empty()) ||
           (kind == "natural" && value->is_int64() && value->as_int64() >= 0) ||
-          (kind == "uuid" && string && uuid(value->as_string()))));
+          (kind == "uuid" && string && uuid(value->as_string())) || (kind == "null" && value->is_null())));
   }
 
   /** The reply's code, cut from its field by `code_pattern_`, or else from the next of `codes_` that has one. */
@@ -3110,6 +3248,32 @@ private:
       throw std::runtime_error(std::string(word) + " is missing");
     }
     return *got;
+  }
+
+  /** A session's bounds from two words, a time alone on the row's date; none unless both read and are in order. */
+  std::optional<atl::SessionHours> hours(
+    const Call& call, const json::value& row, const atl::Date& date, std::string_view opens, std::string_view closes
+  ) const {
+    const auto at = [&](std::string_view name) -> std::optional<std::chrono::system_clock::time_point> {
+      const auto* word = find_word(call, name);
+      const json::value* value = nullptr;
+      if (word == nullptr || find(&row, word->path_, value) != Found::VALUE) {
+        return std::nullopt;
+      }
+      try {
+        auto stamp = parse_time(text_of(*value).value_or(""), word->format_, word->pattern_);
+        stamp.date_ = stamp.date_ ? stamp.date_ : date;
+        return moment(stamp, false);
+      } catch (const std::exception&) {
+        return std::nullopt;
+      }
+    };
+    const auto start = at(opens);
+    const auto end = at(closes);
+    if (!start || !end || !(*start < *end)) {
+      return std::nullopt;
+    }
+    return atl::SessionHours{*start, *end};
   }
 
   /** The case of a call these values and the environment choose, or the call. */
@@ -3633,6 +3797,8 @@ private:
   mutable std::optional<std::chrono::system_clock::time_point> sent_before_;
   /** @brief Whether the last page a listing read offered another, with what to ask for it. */
   bool offered_{false};
+  /** @brief The last calendar read, where the spec reuses it. */
+  std::optional<atl::TradingCalendar> kept_;
 };
 
 } // namespace engine

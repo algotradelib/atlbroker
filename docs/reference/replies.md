@@ -57,7 +57,7 @@ ok = { status = "2xx", return_code = 0 }
 | a field's path | a string, an integer or a boolean, or a list of them |
 
 A value may differ by environment, as a table by `real` and `demo`.
-`{ is = "text" }` holds for a non-empty JSON string, and `absent` and `object` for those, `natural` for a JSON integer from 0 to 9223372036854775807 (`INT64_MAX`), and `uuid` for a string such as `0b9a4f3c-1d2e-4f5a-8b6c-7d8e9f0a1b2c`; a list holds any of them, and may also hold values, as `[0, { is = "absent" }]`.
+`{ is = "text" }` holds for a non-empty JSON string, and `absent`, `object` and `null` for those, `natural` for a JSON integer from 0 to 9223372036854775807 (`INT64_MAX`), and `uuid` for a string such as `0b9a4f3c-1d2e-4f5a-8b6c-7d8e9f0a1b2c`; a list holds any of them, and may also hold values, as `[0, { is = "absent" }]`.
 In a row's conditions, `status` is the row's field of that name.
 A string holds only a JSON string, and a number or a boolean only a JSON number or boolean: where a broker writes a value either way, a list holds both, as `[0, "0"]`.
 A code that `[response]`'s `code` cuts from a text is a string.
@@ -96,6 +96,7 @@ A number is read exactly as written, with its exponent if it has one, and never 
 | `[buying_power]` | **cash**, currency |
 | `[place]` | order_id, branch, symbol |
 | `[cancel]` | order_id, branch, symbol, time |
+| `[calendar]` | **date**, opens_at, closes_at, extended_opens_at, extended_closes_at |
 | `[working_orders]`, `[order_history]` | order_id, branch, **symbol**, name, **side**, order_type, time_in_force, status, session, venue, **quantity**, price, trigger_price, amount, filled, remaining, rejected, average_price, filled_amount, commission, tax, ordered_at, canceled_at, filled_at, date, time, country, currency |
 
 Buying power is asked for in `[market]`'s currency, or in those its `currencies` lists, `["KRW", "USD"]`; any other is refused before sending.
