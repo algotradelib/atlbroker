@@ -1,6 +1,6 @@
 {
   "name": "atlbroker",
-  "description": "atlbroker's skill for Claude Code: writing a broker spec from the broker's API document.",
+  "description": "atlbroker's skill for Claude Code: writing the spec from which atlbroker generates a C++ broker header for algotradelib, from the broker's API document.",
   "owner": {
     "name": "algotradelib",
     "url": "https://github.com/algotradelib"
@@ -9,7 +9,7 @@
     {
       "name": "atlbroker",
       "source": "./",
-      "description": "A skill for writing an atlbroker spec from a broker's API document, then checking and building it."
+      "description": "A skill for writing an atlbroker spec, the TOML file from which atlbroker generates a C++ broker header for algotradelib, from a broker's API document; then checking the spec and building the header."
     }
   ]
 }
