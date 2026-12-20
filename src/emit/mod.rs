@@ -273,7 +273,7 @@ fn operations(o: &mut Out, spec: &Spec) {
             k.sessions()
         ));
     }
-    let demo = calendar.is_some_and(|k| k.demo.is_some());
+    let demo = spec.demo_needs_real_market_data();
     if demo {
         o.line("static constexpr bool demo_needs_real_market_data = true;");
     }
