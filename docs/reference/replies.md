@@ -31,6 +31,7 @@ A reply both lists is `rate_limited`.
 A wait holds every later call of the client until it ends; it follows a read the spec calls rate-limited, and an order refusal written `as = "rate limit"`, and nothing else.
 An order's reply that a `rate_limited` reply with `pace = true` holds holds the [budget](spec-file.md#hosts) of the order's host for the wait, so that every call to that host waits; it needs a host with a budget.
 The reply leaves the outcome unknown, unless a refusal matches it, which keeps its own category; the host is held either way.
+Its error carries the wait, with or without a budget.
 A header's wait is a whole number not below zero, or none.
 With `stated = "message"`, the header's wait and the message's are compared whether or not `unless 0` is written: a header of 5 and a message of `2 minutes` wait two minutes.
 A wait read from a header after `unless 0`, or from a message, is at most a day.

@@ -2850,7 +2850,7 @@ private:
     }
     if (order) {
       error.message_ += "; the outcome is unknown";
-      hold(call, reply);
+      error.retry_after_ = hold(call, reply);
       return error;
     }
     if (matches_any(spec_->rate_limited_, reply)) {
@@ -2913,20 +2913,19 @@ private:
     return reply.text(spec_->message_).value_or("");
   }
 
-  /** Holds the call's host's budget for the wait of a rate-limited reply the spec paces. */
-  void hold(const Call& call, const Reply& reply) {
-    const auto pacer = pacers_.find(call.host_);
-    if (pacer == pacers_.end()) {
-      return;
-    }
+  /** The wait of a rate-limited reply the spec paces, held on the call's host's budget where it has one. */
+  std::optional<std::chrono::seconds> hold(const Call& call, const Reply& reply) {
     for (std::size_t index = 0; index < spec_->rate_limited_.size(); ++index) {
       if (spec_->paces_[index] && holds(spec_->rate_limited_[index], reply)) {
-        if (const auto seconds = wait(reply)) {
+        const auto seconds = wait(reply);
+        const auto pacer = pacers_.find(call.host_);
+        if (seconds && pacer != pacers_.end()) {
           pacer->second->hold(*seconds);
         }
-        return;
+        return seconds;
       }
     }
+    return std::nullopt;
   }
 
   /** Waits until the call's host, where it has a budget, admits a request of the class. */

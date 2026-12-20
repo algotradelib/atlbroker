@@ -1164,6 +1164,10 @@ TEST_CASE("a throttled order reply holds its host's budget for the wait only whe
   script->add(429, "{}", {{"X-RateLimit-Reset", std::to_string(now + 1)}});
   CHECK(outcome(client->place(buy())) == SendOutcome::INDETERMINATE);
   CHECK(quoted() >= std::chrono::milliseconds(900));
+  script->add(429, "{}");
+  const auto unstated = client->place(buy());
+  CHECK(outcome(unstated) == SendOutcome::INDETERMINATE);
+  CHECK(unstated.error().retry_after_ == std::chrono::seconds(1));
 }
 
 TEST_CASE("a code is cut from the message text", "[replies]") {

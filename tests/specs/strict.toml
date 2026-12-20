@@ -27,7 +27,7 @@ ok = { status = "2xx", rc = ["0", { is = "absent" }] }
 code = ["code", "err"]
 message = "msg"
 unauthorized = { status = 403 }
-rate_limited = [{ status = 403, code = ["SLOW"], wait = 2 }, { status = 429, pace = true, stated = "message" }, { rc = "2", wait = 4 }]
+rate_limited = [{ status = 403, code = ["SLOW"], wait = 2 }, { status = 429, wait = 1, pace = true, stated = "message" }, { rc = "2", wait = 4 }]
 retry_at = "headers.X-RateLimit-Reset"
 
 [orders]
