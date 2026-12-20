@@ -161,7 +161,8 @@ impl Spec {
             .collect()
     }
 
-    /// Whether the demo login can read a backtest's bars: every bars call goes to one URL in both environments.
+    /// Whether a fetch prefers the demo login for bars: the bars call and each of its cases go to a host whose real
+    /// and demo URLs are one.
     pub fn demo_bars(&self) -> bool {
         let shared = |c: &Call| {
             let name = c.host.as_ref().map_or("rest", |(h, _)| h.as_str());
