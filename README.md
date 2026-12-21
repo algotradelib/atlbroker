@@ -18,7 +18,7 @@ atlbroker reference # the format reference
 atlbroker guide # the agent skill, for writing a spec
 ```
 
-A clone is also a Claude Code plugin with that skill: `claude --plugin-dir atlbroker`.
+Claude Code and Codex install that skill as the plugin `atlbroker` of [algotradelib/skills](https://github.com/algotradelib/skills), whose README has the commands.
 
 ## Install
 

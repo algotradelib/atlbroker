@@ -16,7 +16,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn the_skill_and_the_plugin() {
+    fn the_skill() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let front: Vec<(&str, &str)> = super::SKILL
             .strip_prefix("---\n")
@@ -44,28 +44,6 @@ mod tests {
                 .take_while(|c| c.is_ascii_lowercase() || *c == '-')
                 .collect();
             assert!(chapters.contains(&name.as_str()), "the skill names a chapter `{name}`");
-        }
-
-        let manifest = |file: &str| -> serde_json::Value {
-            serde_json::from_str(&std::fs::read_to_string(root.join(".claude-plugin").join(file)).unwrap()).unwrap()
-        };
-        let (plugin, market) = (manifest("plugin.json"), manifest("marketplace.json"));
-        assert_eq!(plugin["name"], "atlbroker");
-        assert!(plugin.get("version").is_none());
-        assert_eq!(market["name"], "atlbroker");
-        assert_eq!(market["plugins"][0]["name"], "atlbroker");
-        assert_eq!(market["plugins"][0]["source"], "./");
-        for path in [
-            "bin",
-            "commands",
-            "agents",
-            "hooks",
-            ".mcp.json",
-            ".lsp.json",
-            "output-styles",
-            "monitors",
-        ] {
-            assert!(!root.join(path).exists(), "a plugin would load `{path}` at the root");
         }
     }
 }
