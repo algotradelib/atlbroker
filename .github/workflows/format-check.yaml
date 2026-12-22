@@ -1,0 +1,23 @@
+# Checks the C++ layout against .clang-format and fails on any difference; it never changes a file.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+
+name: format-check
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: algotradelib/.github/actions/format-check@main
+        with:
+          markdown: "README.md docs/reference/*.md skills/atlbroker-spec/*.md"
