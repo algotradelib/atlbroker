@@ -2392,12 +2392,9 @@ private:
       return number && !atl::decimal_less(*number, quantity) ? Held::YES : Held::VALUE;
     }
     const auto written = text_of(*value);
-    const bool kind = written &&
-      (require.kind_ == 'b' ?
-          value->is_bool() :
-          require.kind_ == 'n' ?
-          value->is_int64() || value->is_uint64() :
-          value->is_string() && !written->empty());
+    const bool is_number = value->is_int64() || value->is_uint64();
+    const bool is_text = value->is_string() && written && !written->empty();
+    const bool kind = written && (require.kind_ == 'b' ? value->is_bool() : require.kind_ == 'n' ? is_number : is_text);
     for (const auto& text : require.texts_) {
       if (kind && *written == (text == "{symbol}" ? symbol : text)) {
         return Held::YES;
@@ -2742,10 +2739,9 @@ private:
           continue;
         }
         const bool body = !cond.status_ && cond.path_.empty() && lit.text_ == "any";
-        any = any || body ||
-          (cond.status_ ?
-              reply.status() >= lit.low_ && reply.status() <= lit.high_ :
-              written && *written == lit.text_ && string != lit.json_);
+        const bool in_range = reply.status() >= lit.low_ && reply.status() <= lit.high_;
+        const bool equal = written && *written == lit.text_ && string != lit.json_;
+        any = any || body || (cond.status_ ? in_range : equal);
       }
       if (!any) {
         return false;
