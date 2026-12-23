@@ -1,6 +1,7 @@
 # atlbroker
 
 <!-- badges: start -->
+[![Release](https://img.shields.io/github/v/release/algotradelib/atlbroker)](https://github.com/algotradelib/atlbroker/releases/latest)
 [![rust-check](https://github.com/algotradelib/atlbroker/actions/workflows/rust-check.yaml/badge.svg?branch=main)](https://github.com/algotradelib/atlbroker/actions/workflows/rust-check.yaml?query=branch%3Amain)
 [![codecov](https://codecov.io/gh/algotradelib/atlbroker/graph/badge.svg)](https://codecov.io/gh/algotradelib/atlbroker)
 <!-- badges: end -->
