@@ -1599,10 +1599,7 @@ public:
     return attempt<atl::BarSeries>([&] {
       const auto& listed = spec_->intervals_;
       if (std::find(listed.begin(), listed.end(), query.interval_) == listed.end()) {
-        refuse(
-          "unsupported_interval",
-          spec_->name_ + " gives no " + std::string(atl::bar_interval_name(query.interval_)) + " bars"
-        );
+        refuse("unsupported_interval", spec_->name_ + " gives no " + atl::bar_interval_name(query.interval_) + " bars");
       }
       admit(query.instrument_, false);
       if (query.count_ < 1) {
@@ -1610,7 +1607,7 @@ public:
       }
       Values values;
       values.text_[Name::SYMBOL] = query.instrument_.symbol_;
-      values.text_[Name::INTERVAL] = std::string(atl::bar_interval_name(query.interval_));
+      values.text_[Name::INTERVAL] = atl::bar_interval_name(query.interval_);
       values.text_[Name::COUNT] = std::to_string(query.count_);
       values.text_[Name::ADJUSTED] = query.adjusted_ ? "adjusted" : "unadjusted";
       values.before_ = query.before_;
@@ -1624,10 +1621,10 @@ public:
       out.currency_ = atl::Currency(spec_->currency_);
       out.adjusted_ = query.adjusted_ && !call.never_adjusted_;
       const auto wanted = static_cast<std::size_t>(std::max(query.count_, 0));
-      const auto length = atl::bar_interval_length(query.interval_).value_or(std::chrono::hours(24));
       std::optional<std::chrono::system_clock::time_point> older;
       std::optional<std::string> currency;
-      const auto latest = query.before_.value_or(now_());
+      const auto asked = now_();
+      const auto latest = query.before_.value_or(asked);
       if (call.max_count_ > 0 && query.count_ > call.max_count_ && !query.page_through_) {
         refuse("invalid_count", spec_->name_ + " gives at most " + std::to_string(call.max_count_) + " bars a request");
       }
@@ -1642,7 +1639,6 @@ public:
             throw std::runtime_error("the bars change currency within one series");
           }
         }
-        atl::Bar bar;
         const auto at = when(call, &row);
         if (!at) {
           throw std::runtime_error("a bar has no time");
@@ -1656,14 +1652,15 @@ public:
         ) {
           throw std::runtime_error("a bar is at or after the time asked before");
         }
-        const auto end = call.close_stamp_ ? *at : *at + length;
+        atl::Bar bar;
+        bar.timestamp_ = *at;
+        const auto end = atl::bar_period_end(bar, query.interval_, out.stamp_);
         // Walking back in part, a dropped bar counts nothing, as a repeat.
         const auto* paging = call.paging_ ? &*call.paging_ : nullptr;
         const bool walking = paging != nullptr && paging->partial_ && paging->back_;
-        if ((call.drop_in_progress_ && end > now_()) || (call.drop_later_ && *at > latest)) {
+        if ((call.drop_in_progress_ && end > asked) || (call.drop_later_ && *at > latest)) {
           return walking ? std::nullopt : std::optional<bool>(false);
         }
-        bar.timestamp_ = *at;
         const auto* open = find_word(call, "open");
         const bool may_lack = open != nullptr &&
           (open->optional_ || open->format_ == Format::UNLESS_FIELD || open->format_ == Format::WHEN_FIELD ||

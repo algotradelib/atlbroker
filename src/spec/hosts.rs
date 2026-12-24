@@ -58,8 +58,29 @@ pub const TIME_ZONES: &[(&str, &str)] = &[
 
 pub const COUNTRIES: &[&str] = &["KR", "US"];
 pub const VENUES: &[&str] = &["KRX", "NXT", "COMBINED", "unspecified"];
-/// The bars `BasicBroker` gives: minutes to a day.
-pub const INTERVALS: &[&str] = &["1m", "3m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"];
+/// How an interval is written, for messages.
+pub const INTERVAL_FORM: &str = "a number and one of s, m, h, d, w, mo and y, such as 45m";
+
+/// An interval's number and its `atl::BarUnit`; the generated header does not compile for a number out of
+/// the library's range.
+pub fn interval(word: &str) -> Option<(u32, &'static str)> {
+    let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+    let (count, unit) = word.split_at(digits);
+    if count.starts_with('0') {
+        return None;
+    }
+    let unit = match unit {
+        "s" => "SECOND",
+        "m" => "MINUTE",
+        "h" => "HOUR",
+        "d" => "DAY",
+        "w" => "WEEK",
+        "mo" => "MONTH",
+        "y" => "YEAR",
+        _ => return None,
+    };
+    Some((count.parse().ok()?, unit))
+}
 
 #[derive(Clone, Debug)]
 pub struct LoginField {
@@ -368,10 +389,10 @@ impl Reader<'_> {
             let Some(text) = self.str_of(item, "an interval") else {
                 continue;
             };
-            if !INTERVALS.contains(&text) {
+            if interval(text).is_none() {
                 self.error(
                     Code::UnknownValue,
-                    format!("an interval is one of {}, not `{text}`", INTERVALS.join(", ")),
+                    format!("an interval is {INTERVAL_FORM}, not `{text}`"),
                     item.span,
                     "here",
                 );
@@ -730,7 +751,7 @@ fn characters(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::minutes;
+    use super::{interval, minutes};
     use crate::diag::Code;
     use crate::spec::tests::{codes, sample_with};
 
@@ -746,6 +767,16 @@ mod tests {
     }
 
     #[test]
+    fn an_interval_is_a_number_and_a_unit() {
+        assert_eq!(interval("45m"), Some((45, "MINUTE")));
+        assert_eq!(interval("3d"), Some((3, "DAY")));
+        assert_eq!(interval("1mo"), Some((1, "MONTH")));
+        for bad in ["", "m", "0m", "05m", "+5m", "5", "5M", "5분"] {
+            assert_eq!(interval(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn a_market_is_checked() {
         let codes_of = |from: &str, to: &str| codes(&sample_with(from, to));
         assert_eq!(codes_of("country = \"US\"", "country = \"UK\""), [Code::UnknownValue]);
@@ -756,7 +787,7 @@ mod tests {
             [Code::NoDailyBars]
         );
         assert_eq!(
-            codes_of("intervals = [\"1m\", \"1d\"]", "intervals = [\"1d\", \"2d\"]"),
+            codes_of("intervals = [\"1m\", \"1d\"]", "intervals = [\"1d\", \"2x\"]"),
             [Code::UnknownValue]
         );
     }

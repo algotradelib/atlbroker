@@ -11,7 +11,7 @@ mod template;
 
 pub use calendar::Calendar;
 pub use calls::{Body, Call, Case, Field, Method, PathPiece, Require, Varied};
-pub use hosts::{Host, LoginField, Market, OptType, OptionDecl, PriceRule, Shape, minutes};
+pub use hosts::{Host, LoginField, Market, OptType, OptionDecl, PriceRule, Shape, interval, minutes};
 pub use listings::{Flag, PageRequest, Paging};
 pub use outcomes::{Ack, Cond, Envelope, Lit, Pred, Refusal};
 pub use tables::{Form, Mapped, Table, Word};

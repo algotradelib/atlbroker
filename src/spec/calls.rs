@@ -1,6 +1,6 @@
 //! The operations' sections and `[token]`: where a call goes and what it sends.
 
-use super::hosts::{ENVIRONMENTS, INTERVALS};
+use super::hosts::{ENVIRONMENTS, interval};
 use super::outcomes::{Lit, Pred, Refusal};
 use super::tables::Mapped;
 use super::template::Template;
@@ -221,7 +221,7 @@ impl When {
         for word in key.split(' ') {
             if let Some(env) = ENVIRONMENTS.iter().find(|e| **e == word) {
                 when.env = Some(when.env.is_none().then_some(*env)?);
-            } else if bars && INTERVALS.contains(&word) && when.interval.is_none() {
+            } else if bars && interval(word).is_some() && when.interval.is_none() {
                 when.interval = Some(word.to_string());
             } else if bars && word == "today" && !when.today {
                 when.today = true;

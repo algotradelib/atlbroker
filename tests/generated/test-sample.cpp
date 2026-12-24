@@ -636,10 +636,10 @@ TEST_CASE("prices and series read their currency and buying power is priced in t
   };
   script->add(200, R"({"rows":[)" + row(10, "KRW") + "," + row(11, "KRW") + "]}");
   script->add(200, R"({"rows":[)" + row(10, "KRW") + "," + row(11, "USD") + "]}");
-  const auto series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2));
+  const auto series = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 2));
   REQUIRE(series);
   CHECK(series.value().currency_ == atl::Currency::krw());
-  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2)));
+  CHECK(!client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 2)));
   script->add(
     200, R"({"balances":[{"asset":"KRW","free":"1"},{"asset":"EUR","free":"7"},{"asset":"KRW","free":"2.5"}]})"
   );
@@ -685,7 +685,7 @@ TEST_CASE("a bar call case is chosen by interval today and environment and state
   auto client = forms_client(script);
   script->add(200, R"({"rows":[{"t":1772323200000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})");
   script->add(200, R"({"rows":[{"t":1772323200000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})");
-  auto daily = bars_of(atl::BarInterval::ONE_DAY, 1);
+  auto daily = bars_of(atl::BarInterval{1, atl::BarUnit::DAY}, 1);
   daily.adjusted_ = true;
   REQUIRE(client->bars(daily));
   daily.before_ = noon() - std::chrono::hours(72);
@@ -713,7 +713,7 @@ TEST_CASE("bar rows are skipped or lack their open or are still forming or later
     R"({"t":1772467080000,"o":"1","h":"2","l":"1","c":"2","v":"9","m":"Y"},)"
     R"({"t":1772467020000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})"
   );
-  const auto series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2));
+  const auto series = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 2));
   REQUIRE(series);
   REQUIRE(series.value().bars_.size() == 2);
   CHECK(series.value().bars_[0].open_);
@@ -724,8 +724,8 @@ TEST_CASE("bar rows are skipped or lack their open or are still forming or later
     R"({"rows":[{"t":1772460000000,"o":"1","h":"2","l":"1","c":"2","v":"9"},)"
     R"({"t":1772460060000,"o":"1","h":"2","l":"1","c":"2","v":"9"}]})"
   );
-  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2)));
-  auto bounded = bars_of(atl::BarInterval::ONE_MINUTE, 1);
+  CHECK(!client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 2)));
+  auto bounded = bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1);
   bounded.before_ = noon() - std::chrono::seconds(120);
   script->add(
     200,
@@ -736,6 +736,27 @@ TEST_CASE("bar rows are skipped or lack their open or are still forming or later
   REQUIRE(earlier);
   REQUIRE(earlier.value().bars_.size() == 1);
   CHECK(earlier.value().bars_[0].timestamp_ == noon() - std::chrono::seconds(180));
+}
+
+TEST_CASE("a bar of 45 minutes is asked for and dropped until it is over", "[calls]") {
+  auto script = std::make_shared<Script>();
+  auto client = forms_client(script);
+  const auto interval = atl::BarInterval{45, atl::BarUnit::MINUTE};
+  const auto row = [&](int minutes) {
+    return R"({"t":)" + std::to_string(epoch_ms(script->now_) - minutes * 60000) +
+      R"(,"o":"1","h":"2","l":"1","c":"2","v":"9"})";
+  };
+  script->add(200, R"({"rows":[)" + row(44) + "," + row(89) + "]}");
+  const auto series = client->bars(bars_of(interval, 1));
+  REQUIRE(series);
+  CHECK(series.value().interval_ == interval);
+  CHECK(script->sent_[0].target_.rfind("/minutes?", 0) == 0);
+  REQUIRE(series.value().bars_.size() == 1);
+  CHECK(series.value().bars_[0].timestamp_ == noon() - std::chrono::minutes(89));
+  CHECK(!client->bars(bars_of(atl::BarInterval{44, atl::BarUnit::MINUTE}, 1)));
+  using Caps = atl::BrokerCaps<forms::Client>;
+  CHECK(Caps::supports_interval(interval));
+  CHECK_FALSE(Caps::supports_interval({44, atl::BarUnit::MINUTE}));
 }
 
 TEST_CASE("holding rows are checked unique required and failed and then skipped or kept", "[calls]") {
@@ -928,7 +949,7 @@ TEST_CASE("an order's numbers venue and login are checked before sending", "[cal
     },
     "session_unsupported"
   );
-  const auto none = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 0));
+  const auto none = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 0));
   REQUIRE(!none);
   CHECK(none.error().broker_code_ == "invalid_count");
   CHECK(script->sent_.empty());
@@ -1018,7 +1039,7 @@ TEST_CASE("bars ask for what a page still wants before a bound that falls back t
   };
   script->add(200, R"({"rows":[)" + bar("1772460060000") + "," + bar("1772460000000") + "]}");
   script->add(200, R"({"rows":[)" + bar("1772459940000") + "]}");
-  auto query = bars_of(atl::BarInterval::ONE_MINUTE, 3);
+  auto query = bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 3);
   query.page_through_ = true;
   const auto series = client->bars(query);
   REQUIRE(series);
@@ -1239,13 +1260,13 @@ TEST_CASE("number forms stack and a word may be optional or required", "[replies
   script->add(200, bar(R"("AAPL")", R"(,"o":"-1.5",)"));
   script->add(200, bar(R"("AAPL")", ","));
   script->add(200, bar("null", R"(,"o":"1",)"));
-  const auto signed_open = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1));
+  const auto signed_open = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1));
   REQUIRE(signed_open);
   CHECK(signed_open.value().bars_.at(0).open_ == atl::Decimal64::parse("1.5"));
-  const auto no_open = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1));
+  const auto no_open = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1));
   REQUIRE(no_open);
   CHECK(!no_open.value().bars_.at(0).open_);
-  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
+  CHECK(!client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1)));
 }
 
 TEST_CASE("fields of one word add up and a symbol form adds text", "[replies]") {
@@ -1409,10 +1430,10 @@ TEST_CASE(
   const std::string minute = R"({"day":"20260302","hm":"0930","o":"1","h":"2","l":"1","c":"2","v":"5"})";
   script->add(200, page({minute}), {{"cont-yn", "Y"}});
   script->add(200, page({minute}), {{"cont-yn", "N"}});
-  const auto resumable = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1));
+  const auto resumable = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1));
   REQUIRE(resumable);
   CHECK(resumable.value().next_cursor_ == std::optional<std::string>("2026-03-02T14:30:00Z"));
-  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)).value().next_cursor_);
+  CHECK(!client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1)).value().next_cursor_);
 
   auto other = std::make_shared<Script>();
   other->add(200, page({row("1", "AAPL")}), {{"cont-yn", "X"}});
@@ -1491,14 +1512,14 @@ TEST_CASE(
     return out + "]}";
   };
   script->add(200, rows({13, 12, 11}));
-  const auto one = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2));
+  const auto one = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 2));
   REQUIRE(one);
   REQUIRE(one.value().bars_.size() == 2);
   CHECK(one.value().bars_[0].timestamp_ == script->now_ - std::chrono::minutes(12));
   CHECK(script->sent_.size() == 1);
   script->add(200, rows({13, 12, 11}));
   script->add(200, rows({15, 14}));
-  auto query = bars_of(atl::BarInterval::ONE_MINUTE, 4);
+  auto query = bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 4);
   query.page_through_ = true;
   const auto paged = client->bars(query);
   REQUIRE(paged);
@@ -1506,9 +1527,9 @@ TEST_CASE(
   CHECK(paged.value().bars_[0].timestamp_ == script->now_ - std::chrono::minutes(14));
   REQUIRE(script->sent_.size() == 3);
   CHECK(script->sent_[2].target_.find("to=2026-03-02T15%3A46%3A58Z") != std::string::npos);
-  CHECK(outcome(client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 6))) == SendOutcome::REFUSED_LOCALLY);
+  CHECK(outcome(client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 6))) == SendOutcome::REFUSED_LOCALLY);
   CHECK(script->sent_.size() == 3);
-  auto bounded = bars_of(atl::BarInterval::ONE_MINUTE, 1);
+  auto bounded = bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1);
   bounded.before_ = script->now_ - std::chrono::milliseconds(118500);
   script->add(200, rows({2, 3}));
   CHECK(!client->bars(bounded));
@@ -1517,7 +1538,7 @@ TEST_CASE(
     R"({"rows":[{"t":)" + std::to_string(at - 1000) +
       R"(,"s":"AAPL","o":"1","h":"2","l":"1","c":"2","v":"5","cur":"USD"}]})"
   );
-  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
+  CHECK(!client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1)));
 }
 
 TEST_CASE("bars always page back past repeats and stop at the day asked and a short page ends a listing", "[pages]") {
@@ -1529,7 +1550,7 @@ TEST_CASE("bars always page back past repeats and stop at the day asked and a sh
   );
   script->add(200, R"({"rows":[{"id":"1","code":"AAPL","lbl":"BUY","qty":"1","at":"1772409600000"}]})");
   auto client = connect<ahead::Operations>(script, keyed<ahead::Config>());
-  const auto series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 5));
+  const auto series = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 5));
   REQUIRE(series);
   CHECK(series.value().bars_.size() == 2);
   REQUIRE(client->order_history(day, day));
@@ -1541,17 +1562,17 @@ TEST_CASE("bars always page back past repeats and stop at the day asked and a sh
   script->add(200, R"({"rows":[)" + bar(2) + "]}");
   script->add(200, R"({"rows":[)" + bar(2) + "," + bar(3) + "," + bar(3) + "]}");
   script->add(200, R"({"rows":[)" + bar(4) + "]}");
-  const auto walked = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 3));
+  const auto walked = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 3));
   REQUIRE(walked);
   CHECK(walked.value().bars_.size() == 3);
   CHECK(!walked.value().next_cursor_);
   script->add(200, R"({"rows":[)" + bar(2) + "]}");
   auto unreadable = bar(2);
   script->add(200, R"({"rows":[)" + unreadable.replace(unreadable.find(R"("c":"2")"), 7, R"("c":"x")") + "]}");
-  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2)));
+  CHECK(!client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 2)));
   script->add(200, R"({"rows":[)" + bar(0) + "," + bar(2) + "]}");
   script->add(200, R"({"rows":[)" + bar(0) + "," + bar(2) + "]}");
-  const auto short_series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 3));
+  const auto short_series = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 3));
   REQUIRE(short_series);
   CHECK(short_series.value().bars_.size() == 1);
   CHECK(short_series.value().next_cursor_ == std::optional<std::string>("2026-03-02T15:58:00Z"));
@@ -1567,18 +1588,18 @@ TEST_CASE("a partial series ends at a repeated cursor and returns it and fails a
   script->add(200, R"({"next":"c1","rows":[)" + bar(11) + "," + bar(12) + "]}");
   script->add(200, R"({"next":"c1","rows":[)" + bar(13) + "," + bar(14) + "]}");
   script->add(200, R"({"next":"c9","rows":[)" + bar(11) + "," + bar(12) + "]}");
-  const auto series = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 9));
+  const auto series = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 9));
   REQUIRE(series);
   CHECK(series.value().bars_.size() == 4);
   CHECK(series.value().next_cursor_ == std::optional<std::string>("c1"));
   CHECK(script->sent_.size() == 2);
-  const auto met = client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 2));
+  const auto met = client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 2));
   REQUIRE(met);
   CHECK(met.value().next_cursor_ == std::optional<std::string>("c9"));
   script->add(200, R"({"next":"c1","rows":[)" + bar(0) + "]}");
-  CHECK(!client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
+  CHECK(!client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1)));
   script->add(200, R"({"rows":[{"t":)" + std::to_string(at - 1000) + R"(,"o":"1","h":"2","l":"1","c":"2","v":"5"}]})");
-  CHECK(client->bars(bars_of(atl::BarInterval::ONE_MINUTE, 1)));
+  CHECK(client->bars(bars_of(atl::BarInterval{1, atl::BarUnit::MINUTE}, 1)));
 }
 
 // The words the library's types hold, on a KR market.

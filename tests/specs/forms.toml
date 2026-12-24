@@ -7,7 +7,7 @@ country = "US"
 venue = "unspecified"
 currency = "USD"
 time_zone = "America/New_York"
-intervals = ["1m", "1d"]
+intervals = ["1m", "45m", "1d"]
 
 [login]
 key = {}
@@ -56,6 +56,9 @@ order = "newest first"
 in_progress = "dropped"
 later = "dropped"
 skip = { t = "" }
+
+[bars."45m"]
+path = "/minutes"
 
 [bars."1d"]
 path = "/daily"

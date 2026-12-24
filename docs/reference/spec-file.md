@@ -23,7 +23,7 @@ Where the account trades, in the names pyatl's `Market` takes.
 | `open`, `close` | the regular session, `HH:MM` local time; `00:00` and `24:00` by default |
 | `utc_offset` | the fixed offset that dates the market's day, `+HH:MM` or `-HH:MM`; `+00:00` by default |
 | `time_zone` | in place of `utc_offset`: `America/New_York`, with its daylight time, `Asia/Seoul` or `UTC` |
-| `intervals` | the bars the broker gives, from `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h` and `1d`; required, with `1d` |
+| `intervals` | the bars the broker gives, each a number of up to six digits and one of `s`, `m`, `h`, `d`, `w`, `mo` and `y`, such as `45m`; required, with `1d`; several days, weeks, months or years need `stamp = "close"` |
 | `symbol` | the symbols it takes: `prefix`, `suffix`, and between them `length = [least, most]` of `characters`, as `{ prefix = "KRW-", characters = "A-Z0-9", length = [1, 15] }` |
 | `lot` | the lot an instrument has where its reply states none, as `"1"` |
 | `countries` | a listed row's country by its currency, where the row reads a currency and no country: `{ KRW = "KR", USD = "US" }` |

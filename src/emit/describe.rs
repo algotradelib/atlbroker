@@ -59,12 +59,7 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
     if let Some(zone) = &m.time_zone {
         o.line(&format!("s.time_zone_ = {};", lit(zone)));
     }
-    let intervals: Vec<String> = m
-        .intervals
-        .iter()
-        .map(|i| format!("atl::BarInterval::{}", interval(i)))
-        .collect();
-    o.line(&format!("s.intervals_ = {{{}}};", intervals.join(", ")));
+    o.line(&format!("s.intervals_ = {};", super::intervals(spec)));
     let envs: Vec<String> = spec.environments.iter().map(|e| lit(e)).collect();
     o.line(&format!("s.environments_ = {{{}}};", envs.join(", ")));
     for h in &spec.hosts {
@@ -174,20 +169,6 @@ pub(super) fn spec(o: &mut Out, spec: &Spec) {
     o.line("return spec;");
     o.close("}");
     o.line("");
-}
-
-fn interval(word: &str) -> &'static str {
-    match word {
-        "1m" => "ONE_MINUTE",
-        "3m" => "THREE_MINUTES",
-        "5m" => "FIVE_MINUTES",
-        "10m" => "TEN_MINUTES",
-        "15m" => "FIFTEEN_MINUTES",
-        "30m" => "THIRTY_MINUTES",
-        "1h" => "ONE_HOUR",
-        "4h" => "FOUR_HOURS",
-        _ => "ONE_DAY",
-    }
 }
 
 fn call(o: &mut Out, spec: &Spec, c: &Call, at: &str) {

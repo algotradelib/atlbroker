@@ -126,6 +126,7 @@ pub fn of_kind(word: &str, kind: &str) -> bool {
             sessions.contains(&session) && (kind == "session" || of_kind(head, kind))
         }
         ("session", None) => sessions.contains(&word) || shape(word),
+        ("interval", _) => super::hosts::interval(word).is_some(),
         _ => kind_words(kind).contains(&word) || matches!(kind, "order_type" | "time_in_force") && pair(word),
     }
 }
@@ -300,7 +301,7 @@ pub fn kind_words(kind: &str) -> &'static [&'static str] {
             "crypto",
         ],
         "listing" => &["scheduled", "active", "delisted"],
-        "interval" => super::hosts::INTERVALS,
+        "interval" => &[super::hosts::INTERVAL_FORM],
         "adjusted" => &["adjusted", "unadjusted"],
         "venue" => super::hosts::VENUES,
         "status" => &[

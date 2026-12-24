@@ -250,7 +250,7 @@ Two fields may send the same value in codes of their own, such as a path segment
 | `{side}` | `buy`, `sell` |
 | `{order_type}` | `limit`, `market`, `conditional limit`, `best limit`, `primary limit`, `mid price`, `stop limit`, `closing price` |
 | `{time_in_force}` | `day`, `ioc`, `fok`, `gtc` |
-| `{interval}` | `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h`, `1d` |
+| `{interval}` | a number and one of `s`, `m`, `h`, `d`, `w`, `mo` and `y`, such as `45m` |
 | `{adjusted}` | `adjusted`, `unadjusted` |
 | `{venue}` | `KRX`, `NXT`, `COMBINED`, `unspecified` |
 

@@ -262,6 +262,10 @@ fn operations(o: &mut Out, spec: &Spec) {
         "static constexpr bool unique_order_references = {};",
         spec.reference.unique
     ));
+    o.line(&format!(
+        "static constexpr atl::BarInterval served_intervals[] = {};",
+        intervals(spec)
+    ));
     let calendar = spec.calendar.as_ref();
     if let Some(k) = calendar {
         o.line(&format!(
@@ -365,6 +369,13 @@ fn operations(o: &mut Out, spec: &Spec) {
     o.line("/** @brief The client: the library's basic broker on these operations. */");
     o.line("using Client = algotradelib::adapter::BasicBroker<Operations>;");
     o.line("");
+}
+
+/// The market's intervals, as a C++ list.
+fn intervals(spec: &Spec) -> String {
+    let each = spec.market.intervals.iter().filter_map(|i| crate::spec::interval(i));
+    let each: Vec<String> = each.map(|(n, unit)| format!("{{{n}, atl::BarUnit::{unit}}}")).collect();
+    format!("{{{}}}", each.join(", "))
 }
 
 fn cmdatl(o: &mut Out, spec: &Spec, ns: &str) {
