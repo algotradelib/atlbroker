@@ -24,8 +24,11 @@ Claude Code and Codex install that skill as the plugin `atlbroker` of [algotrade
 ## Install
 
 ```sh
-cargo install --git https://github.com/algotradelib/atlbroker
+curl -fsSL https://raw.githubusercontent.com/algotradelib/install/main/install.sh | sh -s -- atlbroker
 ```
+
+The [installer](https://github.com/algotradelib/install) has the supported systems and the options.
+With Rust, `cargo install --git https://github.com/algotradelib/atlbroker` builds it instead.
 
 ## Acknowledgements
 
